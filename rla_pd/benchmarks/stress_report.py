@@ -42,9 +42,9 @@ for rate in [2,4,6,8,10]:
   totals.append(r)
   print(rate,p,*[round(r[k],3) for k in metrics])
 save('stress-means.csv',totals)
-h="""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TopoPD · 负载曲线</title>
+h="""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RLA-PD · 负载曲线</title>
 <style>body{font:16px/1.6 system-ui;background:#f4f7fa;color:#1b3145;margin:3% auto;padding:0 4%;max-width:1080px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}article,div{background:white;border-radius:14px;padding:16px;overflow:auto}h2{font-size:18px;margin:0}table{font-variant-numeric:tabular-nums;border-collapse:collapse;white-space:nowrap;width:100%;text-align:right}th,td{padding:7px;border-bottom:1px solid #e0e8ee}tr:nth-child(3n+1) td{background:#edf8f6}svg{width:100%}small{color:#47607a}</style>
-<small>TopoPD / 3P5D / Qwen3-8B FP16 / ToolAgent</small>
+<small>RLA-PD / 3P5D / Qwen3-8B FP16 / ToolAgent</small>
 <h1>从 2 到 10 RPS 的路由压力测试</h1>
 <p>每点为三次部署的均值。每组 600 条相同轨迹，保留突发到达，轮换策略顺序。横轴为目标平均请求速率。</p>"""
 pol={'load':('PD-Aware','#445575'),'rla':('RLA-v1','#bd5817'),'v2':('RLA-v2','#00766a')}

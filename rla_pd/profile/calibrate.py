@@ -1,4 +1,4 @@
-"""Aggregate SGLang one_batch timings. Run from the topopd directory."""
+"""Aggregate SGLang one_batch timings. Run from the rla_pd directory."""
 from pathlib import Path
 import json,statistics,csv,sys,collections
 root=Path(sys.argv[1])

@@ -1,7 +1,7 @@
-<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>TopoPD · Qwen3-8B 配比预测</title>
+<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>RLA-PD · Qwen3-8B 配比预测</title>
 <style>
 body{background:#f2f6f6;color:#142e3e;max-width:990px;margin:4% auto;font:16px/1.65 system-ui;padding:0 16px 40px}h1,h2{line-height:1.22}small,.note{color:#476371}section{background:white;border:1px solid #d6e2e5;border-radius:16px;padding:20px 24px;margin:18px 0;overflow:auto}label{display:inline-block;margin:4px 16px 6px 0;font-weight:600}select{font:inherit;background:#f6fafb;border:1px solid #a8bfc9;border-radius:6px;padding:5px 10px;color:inherit}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}td,th{padding:8px;border-bottom:1px solid #e2ebed}td:first-child,th:first-child{text-align:left}strong{color:#00675e}small{letter-spacing:.08em}h2{font-size:21px}th{font-size:14px;color:#476371}p{margin:10px 0}.best{color:white;background:#006d66;font-weight:bold}.bar{min-width:140px;background:linear-gradient(to right,#abe6dd var(--w),#eff4f5 0)}.note{font-size:14px}
-</style><small>TOPOPD　/　QWEN3-8B　/　8 × DCU BW</small><h1>单卡实测与八卡 PD 配比预测</h1>
+</style><small>RLA-PD　/　QWEN3-8B　/　8 × DCU BW</small><h1>单卡实测与八卡 PD 配比预测</h1>
 <p>FP16 · TP=1 · 关闭 CUDA Graph · 16,384 tokens 上下文 · HIP IPC</p>
 <section><h2>五种配比的容量比较</h2>
 <label>负载 <select id="work"></select></label>
@@ -16,7 +16,7 @@ body{background:#f2f6f6;color:#142e3e;max-width:990px;margin:4% auto;font:16px/1
 <p>每个请求的 P 时间取相应长度 Prefill 延迟除以 P 批大小。D 时间取平均上下文处的单步延迟乘以输出长度减一，再除以 D 批大小。对负载逐请求求均值，分别用 P 卡数和 D 卡数除以各阶段的平均时间。</p>
 <p>KV 数据量按 64 token 分页向上取整，每 token 144 KiB。将发送端尽可能均分给接收端，使用实测多对一聚合带宽估算上限。三项上限的最小值决定预测吞吐。六种负载等权是项目选型假设。单卡硬件测试提供参考，实际容量按模型计时校准。</p>
 <p>小于 128 的输入按最短实测点计，超过最长实测点、但在其 105% 以内的长度按比例延伸。单卡各测试点跑 4 轮，舍弃首轮，再取其余 3 轮中位数。每轮测 32 步 Decode，长输出通过插值估算。Dynamic Shift 表示整段期间的固定配比，未模拟突发排队。公开轨迹只用长度，不含前缀命中收益。</p>
-<p class=note>数据来自 TopoPD 自建合成负载、<a href="https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md">Azure Conversation · Patel et al., Splitwise, ISCA 2024</a> 与 <a href="https://github.com/kvcache-ai/Mooncake/blob/main/FAST25-release/README.md">Mooncake FAST ’25 ToolAgent</a>。</p></section>
+<p class=note>数据来自 RLA-PD 自建合成负载、<a href="https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md">Azure Conversation · Patel et al., Splitwise, ISCA 2024</a> 与 <a href="https://github.com/kvcache-ai/Mooncake/blob/main/FAST25-release/README.md">Mooncake FAST ’25 ToolAgent</a>。</p></section>
 <script>
 const {rows,hw,cal}=__PAYLOAD__, el=id=>document.getElementById(id),names={balanced:'均衡 512 / 512',prefill:'长输入 8192 / 256',decode:'长输出 512 / 2048',shift:'动态混合',azure_conv:'Azure 对话',toolagent:'Mooncake 工具调用'},ps=[2,3,4,5,6],label=p=>p+'P'+(8-p)+'D',fmt=x=>(+x).toFixed(2),options=arr=>arr.map(([v,s])=>'<option value="'+v+'">'+s+'</option>').join(''),td=(s,c='')=>'<td class="'+c+'">'+s+'</td>',head=arr=>'<tr>'+arr.map(x=>'<th>'+x+'</th>').join('')+'</tr>'
 el('work').innerHTML=options(Object.entries(names));el('work').value='shift'

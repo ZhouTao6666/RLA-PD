@@ -1,4 +1,4 @@
-# TopoPD 代码导航
+# RLA-PD 代码导航
 
 **先看 [routing/rla.py](routing/rla.py)。** 这个文件包含条件剩余长度预测模型 `Model` 和请求路由器 `Router`。
 
@@ -22,4 +22,4 @@
 | [tests/](tests/) | [路由测试](tests/test_v2.py)、[常规回放模拟](tests/simulate_scale.py)、[高压回放模拟](tests/simulate_stress.py) |
 | [experiments/](experiments/) | 早期的[试跑](experiments/pilot/)、[基线](experiments/baseline/)、[负载均衡](experiments/load/)、[通信竞争](experiments/cca/)、[v1](experiments/v1/) 和 [v2](experiments/v2/) 实验 |
 
-从 `topopd/` 目录执行[快速验证与集群复跑命令](../README.md#无硬件快速验证)。`benchmarks/` 和 `experiments/` 下的 Python 程序用模块名启动，例如 `python3 -m benchmarks.run_stress --help`。`run_*` 负责启动实例和配置负载，`replay_*` 发送请求，`compare_*` 校验与汇总。
+从 `rla_pd/` 目录执行[快速验证与集群复跑命令](../README.md#无硬件快速验证)。`benchmarks/` 和 `experiments/` 下的 Python 程序用模块名启动，例如 `python3 -m benchmarks.run_stress --help`。`run_*` 负责启动实例和配置负载，`replay_*` 发送请求，`compare_*` 校验与汇总。

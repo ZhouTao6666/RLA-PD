@@ -20,9 +20,9 @@ def stats(v):
 summary={'solo':stats(solo.values()),'four':stats(four.values()),'four_total':stats(agg),'retention':stats(ratios)}
 print(summary)
 (root/'stats.json').write_text(json.dumps(summary,indent=2))
-doc="""<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>TopoPD | 8 卡 HIP IPC</title>
+doc="""<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>RLA-PD | 8 卡 HIP IPC</title>
 <style>body{font:16px/1.65 system-ui;color:#112f41;background:#f3f6f7;margin:4% auto;max-width:1000px;padding:0 18px}section{overflow:auto;background:white;padding:1.25em;margin:1em 0;border-radius:14px}h1,h2{line-height:1.3}table{width:100%;border-spacing:3px;text-align:center;font-variant-numeric:tabular-nums}td,th{padding:8px;border-radius:4px}small{color:#486575}b{color:#116963}code{font-size:14px}</style>
-<small>TopoPD &nbsp; / &nbsp; HIP IPC &nbsp; / &nbsp; 32 MiB</small><h1>八卡通信带宽实测</h1>"""
+<small>RLA-PD &nbsp; / &nbsp; HIP IPC &nbsp; / &nbsp; 32 MiB</small><h1>八卡通信带宽实测</h1>"""
 doc+=f"<p>作业 {html.escape(root.name)} · 行为发送卡，列为接收卡。两张表使用相同色阶，颜色越深，带宽越高。单位为十进制 GB/s。</p>"
 doc+=f"<p>四对并发时，每条链路相对单独传输的带宽保留率中位数为 <b>{statistics.median(ratios):.1%}</b>，14 轮聚合带宽中位数为 <b>{statistics.median(agg):.1f} GB/s</b>。</p>"
 lo,hi=min(min(v.values()) for v in mat.values()),max(max(v.values()) for v in mat.values())

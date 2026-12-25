@@ -13,4 +13,4 @@ exec apptainer exec --cleanenv --home "$dir:/scratch" --pwd /scratch \
     # Keep the image libraries available to both the driver and its PCI probes.
     export PYTHONPATH="/src${PYTHONPATH:+:$PYTHONPATH}"
     exec python3 -u "$@"
-  ' topopd "/src/$1" "${@:2}"
+  ' rla_pd "/src/$1" "${@:2}"

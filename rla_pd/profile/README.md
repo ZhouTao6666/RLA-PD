@@ -13,9 +13,9 @@
 - ranking.csv 逐请求按长度线性插值。Prefill 以整批时间除以批大小；Decode 以平均上下文位置的步延迟乘输出长度减一，再除以批大小。低于最小测试长度的按最小点计，高于最大点不超过 5% 的按比例延伸。需求超出覆盖范围的批大小不出排名。16K 限制下排除 2535 条超限 ToolAgent 请求，Azure 对话全部纳入。没有模拟前缀命中及到达突发。
 - 每 token KV 为 144 KiB，按 64 token 分页。通信上限取各接收端的实测聚合带宽总和除以平均 KV 大小，假设各发送端均匀分配给接收端，拷贝结果来自多对一实验。估算未计入启动、同步、路由和跨阶段资源竞争，也不保证达到该容量。计算上限为 P 和 D 卡数分别除以相应平均摊销时间。三项容量取最小值。八卡在线测试见根目录 README。
 
-## 从 topopd 目录执行
+## 从 rla_pd 目录执行
 
-集群环境中已有模型和轨迹。若重新部署，需要相对 topopd/ 的 ../../sglang.sif、Slurm 与 Apptainer；下载权重脚本使用 Python 3.11+。在网络可达的登录节点运行 `bash scripts/fetch.sh` 获取公开数据集，按 README.md 标注来源。重新拉取权重时执行 python3 profile/download.py > profile/download.log，再执行 sbatch profile/run.slurm。请将下方作业号换为对应的新作业号。
+集群环境中已有模型和轨迹。若重新部署，需要相对 rla_pd/ 的 ../../sglang.sif、Slurm 与 Apptainer；下载权重脚本使用 Python 3.11+。在网络可达的登录节点运行 `bash scripts/fetch.sh` 获取公开数据集，按 README.md 标注来源。重新拉取权重时执行 python3 profile/download.py > profile/download.log，再执行 sbatch profile/run.slurm。请将下方作业号换为对应的新作业号。
 
 ```bash
 r=runs/JOBID
@@ -24,4 +24,4 @@ python3 profile/predict.py "$r"
 python3 profile/score.py "$r"
 ```
 
-离线包自带完整 CSV，无需重新下载权重即可查看结果。在 `topopd/` 目录执行 `python3 profile/report.py results/profile` 可重建结果页。打开 results/profile/Qwen3-8B.html 即可选择批大小和负载。
+离线包自带完整 CSV，无需重新下载权重即可查看结果。在 `rla_pd/` 目录执行 `python3 profile/report.py results/profile` 可重建结果页。打开 results/profile/Qwen3-8B.html 即可选择批大小和负载。
