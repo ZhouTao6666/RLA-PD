@@ -15,7 +15,7 @@
 
 ## 从 topopd 目录执行
 
-集群环境中已有模型和轨迹。若重新部署，需要相对 topopd/ 的 ../../sglang.sif、Slurm 与 Apptainer；下载权重脚本使用 Python 3.11+。在网络可达的登录节点运行 bash fetch.sh 获取公开数据集，按 README.md 标注来源。重新拉取权重时执行 python3 profile/download.py > profile/download.log，再执行 sbatch profile/run.slurm。请将下方作业号换为对应的新作业号。
+集群环境中已有模型和轨迹。若重新部署，需要相对 topopd/ 的 ../../sglang.sif、Slurm 与 Apptainer；下载权重脚本使用 Python 3.11+。在网络可达的登录节点运行 `bash scripts/fetch.sh` 获取公开数据集，按 README.md 标注来源。重新拉取权重时执行 python3 profile/download.py > profile/download.log，再执行 sbatch profile/run.slurm。请将下方作业号换为对应的新作业号。
 
 ```bash
 r=runs/JOBID
@@ -24,4 +24,4 @@ python3 profile/predict.py "$r"
 python3 profile/score.py "$r"
 ```
 
-离线包自带完整 CSV，无需重新下载权重即可查看结果。在离线包根目录执行 python3 profile/report.py results/profile 可重建结果页。打开 results/profile/Qwen3-8B.html 即可选择批大小和负载。
+离线包自带完整 CSV，无需重新下载权重即可查看结果。在 `topopd/` 目录执行 `python3 profile/report.py results/profile` 可重建结果页。打开 results/profile/Qwen3-8B.html 即可选择批大小和负载。

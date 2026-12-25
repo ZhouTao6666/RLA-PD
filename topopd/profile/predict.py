@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,csv,sys,statistics,math,json,bisect
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from traces import specs
+from benchmarks.traces import specs
 ap=argparse.ArgumentParser()
 ap.add_argument('root',type=Path)
 ap.add_argument('--limit',type=int,default=16384)

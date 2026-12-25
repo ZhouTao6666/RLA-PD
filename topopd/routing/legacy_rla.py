@@ -1,36 +1,6 @@
-"""Conditional median residual length. Only observed stream progress enters the router."""
-from bisect import bisect_right
-from collections import defaultdict
+"""早期 RR 对照实验，和正式实验共用 rla.py 中的预测模型与 v1 选卡规则。"""
 from .load_router import Router as Base
-
-CUT=2214.0
-
-class Model:
-    def __init__(self,rows):
-        self.bins=defaultdict(list)
-        self.all=[]
-        for t,n,out,*_ in rows:
-            if t<CUT and min(n,out)>0 and n+out<=16384:
-                self.all.append(out)
-                self.bins[n.bit_length()].append(out)
-        self.all.sort()
-        for a in self.bins.values(): a.sort()
-        assert self.all
-
-    def remaining(self,n,k):
-        a=self.bins.get(n.bit_length(),())
-        j=bisect_right(a,k)
-        if len(a)-j<50:
-            a=self.all
-            j=bisect_right(a,k)
-        if j==len(a):return 1
-        return (a[(j+len(a)-1)//2]+a[(j+len(a))//2])/2-k
-
-def choose(counts,work,cursor):
-    # Permit one additional active request only below the engine's concurrency cap.
-    limit=min(min(counts)+1,7) if min(counts)<8 else min(counts)
-    return min((j for j,v in enumerate(counts) if v<=limit),
-               key=lambda j:(work[j],counts[j],(j-cursor)%5))
+from .rla import CUT, Model, choose
 
 class Router(Base):
     def __init__(self,policy,model):
