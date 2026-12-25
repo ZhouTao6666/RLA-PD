@@ -6,6 +6,12 @@
 
 **[核心代码](topopd/routing/rla.py)** · [代码导航](topopd/README.md) · [实测结果](#实测结果) · [复现步骤](#无硬件快速验证)
 
+## 为什么选 3P5D
+
+我们根据 Qwen3-8B 的单卡实测延迟和卡间多对一带宽，[预测了 2P6D 到 6P2D 五种配比的吞吐上限](topopd/profile/README.md#选型)。当 Prefill 批大小为 1、Decode 批大小为 8 时，2P6D 的六类负载综合得分最高，但在 ToolAgent 和合成长输入负载上都受限于 Prefill。
+
+把一张卡从 Decode 调给 Prefill 后，**3P5D 在这两类目标负载上的[预测吞吐](topopd/results/profile/ranking.csv)均排名第一**，因此后续路由实验固定采用 3P5D。
+
 ## 已有方法与项目贡献
 
 SGLang 负责模型推理和 P/D 分离，Mooncake HIP IPC 负责传输 KV 缓存。下列选卡逻辑均由本项目的 [Python 客户端](topopd/benchmarks/replay_scale.py#L40-L52)执行，服务端保持原样。P 和 D 分别表示 Prefill 和 Decode 实例。
