@@ -6,7 +6,7 @@
 
 两张 Decode 卡都在处理 5 条请求，哪一张更适合接收新请求？TopoPD 利用流式生成进度估算每张卡还需生成多少 token，比较两种使用预测值的选卡规则。实验在单节点 8 张海光 DCU 上运行 Qwen3-8B，采用 3 个 Prefill 实例和 5 个 Decode 实例（3P5D）。
 
-**[核心代码](topopd/routing/rla.py)** · [代码导航](topopd/README.md) · [实测结果](#实测结果) · [复现步骤](#无硬件快速验证)
+**[核心代码](topopd/routing/rla.py)** · [代码导航](topopd/README.md) · [测试负载](#测试负载) · [实测结果](#实测结果) · [复现步骤](#无硬件快速验证)
 
 ## 为什么选 3P5D
 
@@ -38,11 +38,19 @@ SGLang 负责模型推理和 P/D 分离，Mooncake HIP IPC 负责传输 KV 缓�
 
 例如，5 张 D 卡分别有 4、5、7、7、7 条在途请求，前两张卡预计还需生成 900 和 160 个 token。v1 选剩余量更少的第二张，v2 选请求数更少的第一张。如果前两张卡各有 5 条请求，且剩余量估计不变，两版都会选第二张。
 
+## 测试负载
+
+五档压测都回放同一组 **600 条请求**。我们从 [Mooncake FAST’25 ToolAgent](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) 的 23,608 条记录中保留输入、输出长度均为正且总长不超过 16,384 个 token 的请求。以第 2,214 秒为界，按到达时间取[切分后的第 451–1,050 条](topopd/benchmarks/run_scale.py#L27-L32)。下图只统计这个测试窗口，每条请求计一次。
+
+![ToolAgent 测试窗口的输入长度分布，600 条请求中有 263 条集中在 6K 到 8K 区间，占 43.83%](topopd/results/prompt-lengths.svg)
+
+输入长度中位数为 **6,171** 个 token，P95 为 **13,337** 个 token。输入长度至少为 8K 的 75 条请求占总数的 **12.50%**，贡献了 **25.89%** 的输入 token。
+
 ## 实测结果
 
 **6 RPS 下，RLA-v2 相比 PD-Aware 的首 token 延迟 P95 降低 8.98%，达标吞吐提升 24.19%。** 三轮中，v2 的首 token 延迟 P95 均低于基线，平均缩短 0.505 秒。输出吞吐提升 0.81%，端到端延迟 P95 增加 0.54 秒。
 
-单节点 8 张海光 BW，Qwen3-8B FP16，TP=1。每档每种策略在三次独立部署中重复回放同一组 600 条 ToolAgent 请求，合计 45 组、27,000 次回放，均完成。目标 RPS 指平均到达速率。三种策略都选择未完成输入 token 总量最少的 P，D 在途数包含等待 Prefill 的请求。
+单节点 8 张海光 BW，Qwen3-8B FP16，TP=1。每档速率在三次独立部署中分别测试三种策略，合计 45 组、27,000 次回放，均完成。目标 RPS 指平均到达速率。三种策略都选择未完成输入 token 总量最少的 P，D 在途数包含等待 Prefill 的请求。
 
 ![三种策略在五档到达速率下的首 token 延迟和达标吞吐](topopd/results/pressure.svg)
 
@@ -125,7 +133,7 @@ python3 -m benchmarks.stress_report results/stress-trials.csv build
 
 测试环境为 SGLang 0.5.18、PyTorch 2.11、Apptainer 1.2.4 和 Slurm。需要支持海光 DCU 的 SGLang 镜像及 aiohttp、Mooncake、HIP IPC。检查 [scripts/launch.sh](topopd/scripts/launch.sh) 中的 /opt/hyhal 挂载、HIP_VISIBLE_DEVICES 和作业资源，按集群需要设置 SBATCH_PARTITION。从仓库根目录执行 `cd topopd` 后再运行下列命令。镜像和模型路径相对于这个目录分别为 `../../sglang.sif` 和 `../../../models/Qwen3-8B`。
 
-1. 执行 `bash scripts/fetch.sh` 下载公开轨迹、校验 SHA-256 并生成合成样本。模型可事先准备，或用 Python 3.11+ 执行 `python3 profile/download.py > profile/download.log`。
+1. 执行 `bash scripts/fetch.sh` 下载公开轨迹、校验 SHA-256 并生成合成样本。执行 `python3 -m benchmarks.plot --prompt-lengths` 可重绘输入长度分布图。模型可事先准备，或用 Python 3.11+ 执行 `python3 profile/download.py > profile/download.log`。
 2. 执行 `python3 -m benchmarks.run_scale --p 3 --context 16384 --rep 1 --dry-run` 检查测试计划。运行 `python3 -m benchmarks.evaluate_rla` 验证长度预测。
 3. 确认资源开销后执行 `bash scripts/submit_scale.sh` 测 2/4/6 RPS 和固定长输入。执行 `bash scripts/submit_stress.sh` 测 8/10 RPS。每个脚本会提交三次串行的八卡作业。两批之间没有自动依赖，请在第一批结束后启动第二批。
 4. 各作业结果写入 runs 下的作业号目录。用下列命令汇总，按每批重复序号依次传入实际作业号。
