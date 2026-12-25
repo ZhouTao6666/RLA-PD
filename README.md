@@ -1,47 +1,101 @@
 # TopoPD
 
-**面向 SGLang 分离式推理的负载感知路由与压测框架** · Python · Hygon DCU · Mooncake HIP IPC
+**基于 SGLang 的 Prefill / Decode 分离式推理路由实验** · Python · 海光 DCU · Mooncake HIP IPC
 
-当两个 Decode 实例都在处理 5 条请求时，能否用已生成的 token 数判断哪一张卡更快空闲？TopoPD 在外部异步客户端实现请求级调度，对比按请求数、预计剩余生成量和通信竞争选卡的效果。实验使用原版 SGLang 服务端。
+两张 Decode 卡都在处理 5 条请求，哪一张更适合接收新请求？TopoPD 利用流式生成进度估算每张卡还需生成多少 token，比较两种使用预测值的选卡规则。实验在单节点 8 张 DCU 上运行 Qwen3-8B，采用 3 个 Prefill 实例和 5 个 Decode 实例（3P5D）。
+
+**[核心代码](topopd/routing/rla.py)** · [代码导航](topopd/README.md) · [实测结果](#实测结果) · [复现步骤](#无硬件快速验证)
+
+## 已有方法与项目贡献
+
+SGLang 负责模型推理和 P/D 分离，Mooncake HIP IPC 负责传输 KV 缓存。下列选卡逻辑均由本项目的 [Python 客户端](topopd/benchmarks/replay_scale.py#L40-L52)执行，服务端保持原样。P 和 D 分别表示 Prefill 和 Decode 实例。
+
+| 策略与日志名 | 来源与用途 | 选卡规则 |
+|---|---|---|
+| [Round Robin](topopd/routing/load_router.py#L15-L20) `rr` | 经典轮询，本项目复现的早期基线 | 按请求序号分别在 3 张 P 卡和 5 张 D 卡间轮转。 |
+| [PD-Aware](topopd/routing/load_router.py#L11-L34) `load` | 本项目以最小负载和最少请求规则实现的**主基线** | P 选未完成请求的输入 token 总量最少的卡，D 选在途请求最少的卡，平局轮转。 |
+| [RLA-v1](topopd/routing/rla.py#L34-L38) `rla` | 本项目设计的第一版剩余长度路由 | 在并发限制内，允许候选 D 卡的在途请求数比最小值多 1 条，优先选预计剩余 token 总量最少的卡。 |
+| [RLA-v2](topopd/routing/rla.py#L40-L45) `v2` | 本项目设计的第二版，五档实验的主要评估对象 | 先选在途请求最少的 D 卡，仅在并列时比较预计剩余 token 总量，仍并列则轮转。 |
+| [CCA](topopd/routing/cca.py) `cca` | 本项目早期探索的通信竞争感知路由 | 多张 D 卡的在途请求数并列最少时，用待传 KV 量和多对一实测带宽估计传输代价，选估计值最低的卡。[早期实验](topopd/results/cca/comparison.csv)未观察到稳定的尾延迟收益。 |
+
+**五档实验只比较 PD-Aware、RLA-v1 和 RLA-v2。** PD-Aware 是本项目的基线名称。[SGLang v0.5.18 网关](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/bindings/python/src/sglang_router/router_args.py#L24-L33)提供 `round_robin` 和 [`power_of_two`](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/src/policies/power_of_two.rs#L46-L84) 等策略，本实验未调用官方网关进行对照。RR 和 CCA 的数据来自[早期实验](topopd/experiments/)。
 
 ## 核心算法
 
-**条件剩余长度预测和选卡逻辑都在 [topopd/routing/rla.py](topopd/routing/rla.py)。** 五档压测共用这份代码。[代码目录导航](topopd/README.md)列出了复现实验、查看结果和运行测试的入口。
+[Past-Future Scheduler](https://arxiv.org/abs/2507.10150) 等已有研究利用历史输出分布和生成进度预测请求长度。本项目把按输入长度分桶的条件中位数用于 **Decode 实例选择**，具体实现集中在 [routing/rla.py](topopd/routing/rla.py)。
 
-| 阅读顺序 | 代码 | 作用 |
-|---|---|---|
-| 1 | [Model.__init__](topopd/routing/rla.py#L12-L22) | 从 12,633 条历史请求构建按输入长度分桶的输出长度分布 |
-| 2 | [Model.remaining](topopd/routing/rla.py#L24-L32) | 给定输入长度和已生成的 token 数，预测剩余生成量 |
-| 3 | [Router.reserve](topopd/routing/rla.py#L56-L72) 和 [strict](topopd/routing/rla.py#L40-L45) | 选择 Prefill 和 Decode 实例，登记在途请求与预测负载 |
-| 4 | [Router.progress](topopd/routing/rla.py#L74-L81) | 收到流式进度后，用新预测值替换该请求的旧预测值 |
+1. [构建分布](topopd/routing/rla.py#L12-L22)。从 12,633 条 ToolAgent 历史请求中，按输入长度分桶，保存各桶排序后的输出长度。
+2. [估计剩余量](topopd/routing/rla.py#L24-L32)。请求已生成 `k` 个 token 且仍未结束时，取桶内历史输出长度 `L > k` 的样本，计算 `L − k` 的中位数。符合条件的样本少于 50 条时，改用全部桶中满足同一条件的样本。
+3. [派发请求](topopd/routing/rla.py#L56-L72)并[更新负载](topopd/routing/rla.py#L74-L81)。请求派发时按 `k = 0` 计入所选 D 卡，收到流式进度后用新估计替换旧估计，请求结束时移除。选卡时只使用已知信息。
 
-例如，两张 Decode 卡各有 5 条在途请求，预计还需生成 900 和 160 个 token，RLA-v2 会选第二张。如果第一张卡只有 4 条在途请求，RLA-v2 会优先选第一张。
+例如，5 张 D 卡分别有 4、5、7、7、7 条在途请求，前两张卡预计还需生成 900 和 160 个 token。v1 选剩余量更少的第二张，v2 选请求数更少的第一张。如果前两张卡各有 5 条请求，且剩余量估计不变，两版都会选第二张。
 
 ## 实测结果
 
-单节点 8 张海光 BW，Qwen3-8B FP16，3 个 Prefill 实例和 5 个 Decode 实例，TP=1。每档每种策略在 3 次独立部署中回放相同的 600 条 ToolAgent 记录。五档共 27,000 次请求，均成功。各部署先计算 P95，再取三轮均值。
+**6 RPS 下，RLA-v2 相比 PD-Aware 的首 token 延迟 P95 降低 8.98%，达标吞吐提升 24.19%。** 同时，输出吞吐仅提升 0.81%，端到端延迟 P95 增加 0.54 秒。8 RPS 下，v2 的首 token 延迟 P95 三轮均高于基线。
 
-![ToolAgent 首 token 延迟与达标吞吐](topopd/results/pressure.svg)
+单节点 8 张海光 BW，Qwen3-8B FP16，TP=1。每档每种策略在三次独立部署中重复回放同一组 600 条 ToolAgent 请求，合计 45 组、27,000 次回放，均完成。目标 RPS 指平均到达速率。三种策略都选择未完成输入 token 总量最少的 P，D 在途数包含等待 Prefill 的请求。
 
-| 平均到达速率 | PD-Aware 首 token P95 | RLA-v1 | RLA-v2 | v2 吞吐 token/s | v2 满足 SLO 的请求数 |
+![三种策略在五档到达速率下的首 token 延迟和达标吞吐](topopd/results/pressure.svg)
+
+两表均先按轮计算指标，再取三轮算术平均值。每轮的 P95 取 600 个请求延迟从小到大排序后的第 570 个值。**粗体**标出同档最优均值。相对变化用未舍入的均值计算，最后一列按同轮配对统计。
+
+### 首 token 延迟 P95（TTFT，秒，越低越好）
+
+| 目标 RPS | PD-Aware（基线） | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
 |---:|---:|---:|---:|---:|---:|
-| 2 RPS | 2.840 s | 2.720 s | 2.798 s | 281.49 | 528 / 1800 |
-| 4 RPS | 2.791 s | 2.800 s | 2.927 s | 524.57 | 507 / 1800 |
-| 6 RPS | 5.626 s | 5.516 s | 5.121 s | 707.26 | 431 / 1800 |
-| 8 RPS | 20.853 s | 21.544 s | 21.902 s | 691.48 | 7 / 1800 |
-| 10 RPS | 36.461 s | 37.715 s | 36.198 s | 688.18 | 1 / 1800 |
+| 2 | 2.840 | **2.720** | 2.798 | -1.47% | 2/3 |
+| 4 | **2.791** | 2.800 | 2.927 | +4.86% | 1/3 |
+| 6 | 5.626 | 5.516 | **5.121** | -8.98% | 3/3 |
+| 8 | **20.853** | 21.544 | 21.902 | +5.03% | 0/3 |
+| 10 | 36.461 | 37.715 | **36.198** | -0.72% | 1/3 |
 
-**6 RPS** 时，v2 相比 PD-Aware 的平均首 token P95 降低 8.98%，达标吞吐由 0.923 升至 1.146 请求/秒，端到端 P95 增加约 0.54 秒。**8 RPS** 时，v2 的首 token P95 在三轮中均退化。单条轨迹、有限重复和两批次节点差异限制了结论的适用范围。
+### SLO 达标吞吐（Goodput，请求/秒，越高越好）
 
-SLO 使用 TTFT ≤ 1 s 且 TPOT ≤ 100 ms，单 token 输出忽略 TPOT。吞吐包含排空时间。回放采用合成 token ID、模拟共享前缀和固定输出长度，仅评估服务性能。
+每轮 Goodput 为达标请求数除以该轮总用时，包含最后一条请求发出后的排空时间。达标要求为 TTFT ≤ 1 秒且 TPOT ≤ 100 毫秒。只输出一个 token 时仅检查 TTFT。
 
-[45 组逐轮数据](topopd/results/stress-trials.csv) · [五档均值](topopd/results/stress-means.csv) · [交互图表源文件](topopd/results/stress.html)
+| 目标 RPS | PD-Aware（基线） | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 0.5257 | 0.5211 | **0.5584** | +6.22% | 2/3 |
+| 4 | 0.9046 | 0.9729 | **0.9990** | +10.42% | 2/3 |
+| 6 | 0.9226 | 0.9952 | **1.1457** | +24.19% | 2/3 |
+| 8 | **0.0337** | 0.0157 | 0.0182 | -45.91% | 2/3 |
+| 10 | **0.0082** | 0.0052 | 0.0026 | -68.68% | 0/3 |
 
-## 路由设计
+**8 和 10 RPS 下，所有策略的达标率都低于 1%。** 以 8 RPS 为例，PD-Aware 三轮分别有 2、1、10 条请求达标，v2 分别有 3、2、2 条。v2 前两轮的 Goodput 略高，第三轮的差距使三轮均值低于基线。
 
-- [PD-Aware](topopd/routing/load_router.py) 分别维护未完成 Prefill 的输入 token 总量和 Decode 在途请求数。两池独立回收，负载并列时循环选卡。
-- [RLA](topopd/routing/rla.py) 只用输入长度和已观察到的生成进度预测负载。桶内输出长度大于当前进度的样本少于 50 条时，回退到全局条件分布。v1 允许受限的请求数偏差，v2 只在最少请求数并列时使用预测量。
-- [CCA](topopd/routing/cca.py) 利用多发送端带宽衰减估算 KV 传输代价。客户端待接收量包含排队和计算，不能直接测量物理通信并发。[实验](topopd/results/cca/comparison.csv)未观察到稳定的尾延迟收益。
+<details>
+<summary>展开查看三种策略的输出吞吐、TPOT、端到端延迟和 SLO 达标数</summary>
+
+TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求不参与 TPOT 分位数计算。输出吞吐为每轮生成的 token 总数除以含排空时间的该轮总用时。延迟和输出吞吐均取三轮均值。达标数按三轮累计，每档每策略共 1,800 次回放。
+
+| 目标 RPS | 策略 | TPOT P95 (ms) | 端到端 P95 (s) | 输出吞吐 (token/s) | 达标数 / 总数 | 达标率 |
+|---:|---|---:|---:|---:|---:|---:|
+| 2 | PD-Aware | 61.73 | 23.420 | 281.00 | 498 / 1800 | 27.67% |
+| 2 | RLA-v1 | 61.67 | 23.092 | 281.34 | 493 / 1800 | 27.39% |
+| 2 | RLA-v2 | 61.62 | 23.355 | 281.49 | 528 / 1800 | 29.33% |
+| 4 | PD-Aware | 61.78 | 23.531 | 522.10 | 461 / 1800 | 25.61% |
+| 4 | RLA-v1 | 62.26 | 23.853 | 523.33 | 495 / 1800 | 27.50% |
+| 4 | RLA-v2 | 62.22 | 23.672 | 524.57 | 507 / 1800 | 28.17% |
+| 6 | PD-Aware | 62.28 | 24.064 | 701.58 | 350 / 1800 | 19.44% |
+| 6 | RLA-v1 | 62.18 | 24.768 | 703.03 | 377 / 1800 | 20.94% |
+| 6 | RLA-v2 | 61.89 | 24.604 | 707.26 | 431 / 1800 | 23.94% |
+| 8 | PD-Aware | 66.80 | 37.343 | 689.85 | 13 / 1800 | 0.72% |
+| 8 | RLA-v1 | 67.28 | 38.054 | 696.23 | 6 / 1800 | 0.33% |
+| 8 | RLA-v2 | 67.63 | 38.164 | 691.48 | 7 / 1800 | 0.39% |
+| 10 | PD-Aware | 67.57 | 48.975 | 699.04 | 3 / 1800 | 0.17% |
+| 10 | RLA-v1 | 67.73 | 48.424 | 680.74 | 2 / 1800 | 0.11% |
+| 10 | RLA-v2 | 67.48 | 49.329 | 688.18 | 1 / 1800 | 0.06% |
+
+</details>
+
+### 如何解读实验
+
+- [回放程序](topopd/benchmarks/replay_scale.py#L40-L62)使用合成 token ID、模拟共享前缀，按轨迹固定每条请求的输出长度。TTFT 从客户端开始路由计至首次收到生成进度。请求完成只表示回放成功，SLO 另行逐条判定。
+- 三组都维护预测状态以便核对决策，仅两版 RLA 用预测参与选卡。实验比较选卡规则，未单独测量预测器开销。
+- 2/4/6 和 8/10 RPS 分两批运行，物理节点有差异。同档三轮复用同一条轨迹，结果适合做同档配对比较，不能据此推断其他工作负载下的收益。
+
+[45 组逐轮数据](topopd/results/stress-trials.csv) · [15 组策略均值](topopd/results/stress-means.csv) · [汇总代码](topopd/benchmarks/stress_report.py) · [交互图表源文件](topopd/results/stress.html)
 
 ## 无硬件快速验证
 
