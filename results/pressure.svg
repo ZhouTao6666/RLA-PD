@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="sans-serif" fill="#19354b" font-size="15">
+<rect width="960" height="360" rx="16" fill="#f5f8fc"/>
+<text x="32" y="35" font-weight="bold">ToolAgent  /  3P5D  ·  3 runs per rate</text>
+<circle cx="547" cy="29" r="5" fill="#435d86"/><text x="559" y="35">PD-Aware</text>
+<circle cx="681" cy="29" r="5" fill="#bc5313"/><text x="693" y="35">RLA-v1</text>
+<circle cx="815" cy="29" r="5" fill="#007966"/><text x="827" y="35">RLA-v2</text>
+<text x="70" y="77" font-size="18" font-weight="bold">Time to first token · P95 (s)</text>
+<path d="M70 288h352" stroke="#cfdae6"/><text x="58" y="293" text-anchor="end">0</text>
+<text x="70" y="312" text-anchor="middle">2</text>
+<path d="M70 242h352" stroke="#cfdae6"/><text x="58" y="247" text-anchor="end">10</text>
+<text x="158" y="312" text-anchor="middle">4</text>
+<path d="M70 196h352" stroke="#cfdae6"/><text x="58" y="201" text-anchor="end">20</text>
+<text x="246" y="312" text-anchor="middle">6</text>
+<path d="M70 150h352" stroke="#cfdae6"/><text x="58" y="155" text-anchor="end">30</text>
+<text x="334" y="312" text-anchor="middle">8</text>
+<path d="M70 104h352" stroke="#cfdae6"/><text x="58" y="109" text-anchor="end">40</text>
+<text x="422" y="312" text-anchor="middle">10</text>
+<text x="246" y="343" text-anchor="middle">Offered load (RPS)</text>
+<polyline points="70,274.94 158,275.16 246,262.12 334,192.08 422,120.28" fill="none" stroke="#435d86" stroke-width="3" stroke-dasharray="6 4"/>
+<circle cx="70" cy="274.94" r="6.0" fill="#435d86"/>
+<circle cx="158" cy="275.16" r="6.0" fill="#435d86"/>
+<circle cx="246" cy="262.12" r="6.0" fill="#435d86"/>
+<circle cx="334" cy="192.08" r="6.0" fill="#435d86"/>
+<circle cx="422" cy="120.28" r="6.0" fill="#435d86"/>
+<polyline points="70,275.49 158,275.12 246,262.63 334,188.90 422,114.51" fill="none" stroke="#bc5313" stroke-width="3" stroke-dasharray="3 3"/>
+<circle cx="70" cy="275.49" r="4.4" fill="#bc5313"/>
+<circle cx="158" cy="275.12" r="4.4" fill="#bc5313"/>
+<circle cx="246" cy="262.63" r="4.4" fill="#bc5313"/>
+<circle cx="334" cy="188.90" r="4.4" fill="#bc5313"/>
+<circle cx="422" cy="114.51" r="4.4" fill="#bc5313"/>
+<polyline points="70,275.13 158,274.54 246,264.45 334,187.25 422,121.49" fill="none" stroke="#007966" stroke-width="3" stroke-dasharray="none"/>
+<circle cx="70" cy="275.13" r="2.8" fill="#007966"/>
+<circle cx="158" cy="274.54" r="2.8" fill="#007966"/>
+<circle cx="246" cy="264.45" r="2.8" fill="#007966"/>
+<circle cx="334" cy="187.25" r="2.8" fill="#007966"/>
+<circle cx="422" cy="121.49" r="2.8" fill="#007966"/>
+<text x="554" y="77" font-size="18" font-weight="bold">SLO goodput (requests/s)</text>
+<path d="M554 288h352" stroke="#cfdae6"/><text x="542" y="293" text-anchor="end">0</text>
+<text x="554" y="312" text-anchor="middle">2</text>
+<path d="M554 242h352" stroke="#cfdae6"/><text x="542" y="247" text-anchor="end">0.3</text>
+<text x="642" y="312" text-anchor="middle">4</text>
+<path d="M554 196h352" stroke="#cfdae6"/><text x="542" y="201" text-anchor="end">0.6</text>
+<text x="730" y="312" text-anchor="middle">6</text>
+<path d="M554 150h352" stroke="#cfdae6"/><text x="542" y="155" text-anchor="end">0.9</text>
+<text x="818" y="312" text-anchor="middle">8</text>
+<path d="M554 104h352" stroke="#cfdae6"/><text x="542" y="109" text-anchor="end">1.2</text>
+<text x="906" y="312" text-anchor="middle">10</text>
+<text x="730" y="343" text-anchor="middle">Offered load (RPS)</text>
+<polyline points="554,207.39 642,149.29 730,146.53 818,282.84 906,286.74" fill="none" stroke="#435d86" stroke-width="3" stroke-dasharray="6 4"/>
+<circle cx="554" cy="207.39" r="6.0" fill="#435d86"/>
+<circle cx="642" cy="149.29" r="6.0" fill="#435d86"/>
+<circle cx="730" cy="146.53" r="6.0" fill="#435d86"/>
+<circle cx="818" cy="282.84" r="6.0" fill="#435d86"/>
+<circle cx="906" cy="286.74" r="6.0" fill="#435d86"/>
+<polyline points="554,208.10 642,138.83 730,135.40 818,285.59 906,287.21" fill="none" stroke="#bc5313" stroke-width="3" stroke-dasharray="3 3"/>
+<circle cx="554" cy="208.10" r="4.4" fill="#bc5313"/>
+<circle cx="642" cy="138.83" r="4.4" fill="#bc5313"/>
+<circle cx="730" cy="135.40" r="4.4" fill="#bc5313"/>
+<circle cx="818" cy="285.59" r="4.4" fill="#bc5313"/>
+<circle cx="906" cy="287.21" r="4.4" fill="#bc5313"/>
+<polyline points="554,202.38 642,134.83 730,112.32 818,285.21 906,287.60" fill="none" stroke="#007966" stroke-width="3" stroke-dasharray="none"/>
+<circle cx="554" cy="202.38" r="2.8" fill="#007966"/>
+<circle cx="642" cy="134.83" r="2.8" fill="#007966"/>
+<circle cx="730" cy="112.32" r="2.8" fill="#007966"/>
+<circle cx="818" cy="285.21" r="2.8" fill="#007966"/>
+<circle cx="906" cy="287.60" r="2.8" fill="#007966"/>
+</svg>
