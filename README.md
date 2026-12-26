@@ -4,19 +4,17 @@
 
 *Python · SGLang · Mooncake · HIP IPC · Remaining-Length-Aware Routing*
 
-两张 Decode 卡各有 5 条在途请求，一张预计还要生成 900 个 token，另一张只剩 160 个。新请求该发给谁？
+当两张 Decode 卡各有 5 条在途请求，一张预计还要生成 900 个 token，另一张只剩 160 个时，按请求数轮询无法区分两者。**RLA-v2 只在请求数并列最少时比较剩余量，把新请求发给预计剩余工作量更小的卡。**
 
-**RLA-v2 先选在途请求最少的 Decode 卡，遇到并列才选预计剩余 token 总量最少的卡。** 因此上例中，客户端会把新请求发给第二张卡。它根据输入长度和流式生成进度估计剩余量。
+在单机 8 张海光 BW1000 DCU 上运行 Qwen3-8B（3P5D），以 6 RPS 回放 ToolAgent。相比同一客户端的负载感知基线，**Goodput 提升 24.19%，TTFT P95 降低 8.98%**（TTFT ≤ 1 秒，TPOT ≤ 100 毫秒）。端到端 P95 增加 0.54 秒。在 8 和 10 RPS 下，三种主实验策略的达标率均低于 1%。
 
-在单节点 8 张海光 DCU 上部署 Qwen3-8B（3P5D），按 **6 RPS** 回放 ToolAgent 轨迹。与同一客户端的 P/D Load-Aware 相比，RLA-v2 的 **SLO 达标吞吐提升 24.19%，首 token 延迟 P95 降低 8.98%**（TTFT ≤ 1 秒，TPOT ≤ 100 毫秒）。端到端延迟 P95 增加 0.54 秒。到 8 和 10 RPS 时，三种主实验策略的达标率均低于 1%。
-
-[核心代码](rla_pd/routing/rla.py) · [方法与贡献](#已有方法与项目贡献) · [系统架构](#系统架构) · [预测精度](#预测器精度验证) · [主实验](#实测结果) · [网关对照](#补充消融实验) · [快速验证](#无硬件快速验证) · [代码导航](rla_pd/README.md)
+[核心代码](rla_pd/routing/rla.py) · [方法与贡献](#已有方法与项目贡献) · [基线选择](#为什么选择这条基线) · [系统架构](#系统架构) · [预测精度](#预测器精度验证) · [主实验](#实测结果) · [网关对照](#补充消融实验) · [快速验证](#无硬件快速验证) · [代码导航](rla_pd/README.md)
 
 ## 为什么选 3P5D
 
 3P5D 用 3 张卡做 Prefill（P），5 张卡做 Decode（D）。我们结合 Qwen3-8B 的单卡实测延迟和卡间多对一带宽，[预测了五种配比的吞吐上限](rla_pd/profile/README.md#选型)。假设 Prefill 批大小为 1、Decode 批大小为 8，2P6D 的六类负载综合得分最高，但在 ToolAgent 和合成长输入负载上都受限于 Prefill。调一张卡给 Prefill 后，**3P5D 在这两类目标负载上均排名第一**。
 
-最初选型使用了 ToolAgent 全部 21,073 条有效记录，包含后续测试窗口。事后[仅用历史窗口复核](rla_pd/profile/README.md#仅用历史窗口复核)，五种配比的排名不变，3P5D 的预测上限从 6.414 变为 6.422 请求/秒。线上只测了 3P5D，容量估算不代表 SLO 达标吞吐。
+最初选型使用了 ToolAgent 全部 21,073 条有效记录，包含后续测试窗口。事后[仅用历史窗口复核](rla_pd/profile/README.md#仅用历史窗口复核)，五种配比的排名不变，3P5D 的预测上限从 6.414 变为 6.422 请求/秒。[容量表](rla_pd/results/profile/ranking.csv)中，这五种配比都受 Prefill 或 Decode 计算容量限制，KV 传输带宽未改变排名。线上只测了 3P5D，预测容量与 SLO 达标吞吐分开报告。
 
 ## 已有方法与项目贡献
 
@@ -28,9 +26,14 @@
 | [P/D Load-Aware](rla_pd/routing/load_router.py#L11-L34) `load` | 本项目命名并实现的**分阶段负载感知基线** | P 选未完成请求的输入 token 总量最少的卡，D 选在途请求最少的卡，并列时轮转。 |
 | [RLA-v1](rla_pd/routing/rla.py#L34-L38) `rla` | 本项目设计的第一版剩余长度感知路由 | 在并发限制内，允许候选 D 卡的在途请求数比最小值多 1 条，再选预计剩余 token 总量最少的卡。 |
 | [**RLA-v2**](rla_pd/routing/rla.py#L40-L45) `v2` | 本项目设计的第二版，**主要评估对象** | 选在途请求最少的 D 卡，仅在并列时比较预计剩余 token 总量，仍并列则轮转。 |
-| [CCA](rla_pd/routing/cca.py) `cca` | 本项目[早期探索](rla_pd/results/cca/comparison.csv)的通信竞争感知路由 | 当多张 D 卡的在途请求数并列最少时，用待传 KV 量和实测带宽估计传输代价，选代价最低的卡。 |
 
-主实验通过自研客户端直连 SGLang 实例。`load` 是项目自行实现的基线，未调用 SGLang 官方网关的 Load-Aware。官方网关只出现在[补充消融实验](#补充消融实验)中。
+主实验通过自研客户端直连 SGLang 实例。`load` 是项目自行实现的基线，未调用 SGLang 官方网关的 Load-Aware。官方网关和直连客户端的对比出现在[补充消融实验](https://github.com/ZhouTao6666/RLA-PD#%E8%A1%A5%E5%85%85%E6%B6%88%E8%9E%8D%E5%AE%9E%E9%AA%8C)中。
+
+### 为什么选择这条基线
+
+在早期 ToolAgent 对照中，我们用同一个直连客户端，每轮按原始到达间隔回放 150 条请求。负载感知策略的三轮平均 Goodput 较轮询**最高提升 21.00%**。在[该批次的逐轮记录](rla_pd/results/cca/trials.csv)中，轮询（`rr`）和负载感知（`load`）的平均 Goodput 分别为 0.9821 和 1.1883 请求/秒。
+
+正式压测将负载感知策略作为主基线。RLA-v2 保留 Prefill 规则和 Decode 的最少请求数规则，仅在 Decode 并列时引入剩余长度预测。这使我们能在同一客户端上单独评估预测对选卡的影响。主实验每轮使用另一个 600 条请求的窗口，增幅与前期对照分开计算。
 
 ## 系统架构
 
@@ -99,7 +102,7 @@
 
 ### 五档压力测试
 
-单节点 8 张海光 DCU，Qwen3-8B FP16，TP=1，3P5D。[每个实例](rla_pd/benchmarks/run_scale.py#L59-L74)的上下文上限为 16,384 个 token，最多同时运行 8 条请求，KV 页大小为 64 个 token，关闭 CUDA Graph。
+单节点 8 张海光 BW1000 DCU，Qwen3-8B FP16，TP=1，3P5D。[每个实例](rla_pd/benchmarks/run_scale.py#L59-L74)的上下文上限为 16,384 个 token，最多同时运行 8 条请求，KV 页大小为 64 个 token，关闭 CUDA Graph。
 
 目标 RPS 是平均每秒到达的请求数。每档独立部署三轮，每轮在同一作业内轮换三种策略的测试顺序。共 45 组、27,000 次回放，全部完成。额外的固定长输入测试与网关实验单独统计。
 
@@ -200,7 +203,7 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 | B · SGLang 官方网关 Power of Two | 14.856 | 65.42 | 657.50 | 0.5182 | 210 / 1800 |
 | C · 自研客户端直连 RR | 11.074 | 65.90 | 678.02 | 0.7937 | 311 / 1800 |
 
-**固定 Round Robin（A 与 C）** 后，客户端直连的 Goodput 三轮均高于官方网关，平均多 0.2206 请求/秒，TTFT P95 有两轮更低。两条路径在请求构造、网关转发和 P/D 配对上都有差异，无法单独估算网关转发耗时。
+**固定 Round Robin（A 与 C）** 后，客户端直连的 Goodput 三轮均高于官方网关，三轮均值从 0.5731 升至 0.7937 请求/秒（**+38.49%**），TTFT P95 有两轮更低。两条路径在请求构造、网关转发和 P/D 配对上都有差异，无法单独估算网关转发耗时。
 
 **固定 SGLang 官方网关（A 与 B）** 后，Power of Two 三轮的 Goodput 均低于 RR，TTFT P95 均高于 RR。按三轮均值计算，Power of Two 的 **Goodput 低 9.59%，TTFT P95 高 30.34%**，同时输出吞吐高 1.55%，TPOT P95 低 0.52%。
 
@@ -277,7 +280,14 @@ python3 -B -m benchmarks.slo_sensitivity --runs runs/SCALE1 runs/SCALE2 runs/SCA
 
 - [单卡校准与配比预测](rla_pd/profile/README.md) · [多对一实测](rla_pd/results/fanin/fanin_summary.csv) · [单卡校准结果](rla_pd/results/profile/calibration.csv)
 - 如需另测硬件，先在 `rla_pd/` 创建 `runs/` 目录。`sbatch profile/topo.slurm` 和 `sbatch profile/fanin.slurm` 分别提交 56 条有向链路和多对一竞争测试。后者完成后运行 `python3 profile/fanin_stats.py runs/JOBID`。两项测试均无需模型权重。
-- [早期实验](rla_pd/experiments/)包含 [3P5D 基线](rla_pd/experiments/baseline/)、[负载均衡](rla_pd/experiments/load/)、[通信竞争](rla_pd/experiments/cca/)、[RLA-v1](rla_pd/experiments/v1/) 和 [RLA-v2](rla_pd/experiments/v2/)。不同阶段的数据窗口和运行条件有差异，建议在同一作业内做配对比较。
 - [Mooncake FAST25 traces](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) · [Azure LLM Inference Trace / Splitwise](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) · [Qwen3-8B](https://www.modelscope.cn/models/Qwen/Qwen3-8B) · [SGLang](https://github.com/sgl-project/sglang)
+
+<details>
+<summary>查看早期路由实验与代码</summary>
+
+- [试跑](rla_pd/experiments/pilot/) · [3P5D 基线](rla_pd/experiments/baseline/) · [负载均衡](rla_pd/experiments/load/) · [RLA-v1](rla_pd/experiments/v1/) · [RLA-v2](rla_pd/experiments/v2/)
+- [通信竞争感知路由（CCA）](rla_pd/routing/cca.py)在多张 Decode 卡的在途请求数并列最少时，根据待传 KV 量和实测带宽选择预计传输代价最低的卡。在[早期 ToolAgent 对照](rla_pd/results/cca/comparison.csv)中，CCA 的平均 Goodput 略低于负载感知基线，后续五档主实验未纳入该策略。[实验脚本](rla_pd/experiments/cca/)
+
+</details>
 
 仓库只提供实验程序和筛选后的测量结果。权重、容器和第三方原始轨迹需另外获取，遵循各上游项目许可。

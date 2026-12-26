@@ -26,12 +26,12 @@
 
 | 目录 | 主要入口 |
 |---|---|
-| [routing/](routing/) | [RLA-v1 与 v2](routing/rla.py#L34-L45)、[P/D Load-Aware](routing/load_router.py)、[通信竞争感知路由](routing/cca.py) |
+| [routing/](routing/) | [RLA-v1 与 v2](routing/rla.py#L34-L45)、[P/D Load-Aware](routing/load_router.py) |
 | [benchmarks/](benchmarks/) | [2/4/6 RPS](benchmarks/run_scale.py)、[8/10 RPS](benchmarks/run_stress.py)、[汇总报告](benchmarks/stress_report.py)、[SLO 复算](benchmarks/slo_sensitivity.py) |
 | [scripts/](scripts/) | [准备数据](scripts/fetch.sh)、[提交常规作业](scripts/submit_scale.sh)、[提交压力测试](scripts/submit_stress.sh) |
 | [profile/](profile/) | [单卡校准与配比预测](profile/README.md)、[拓扑](profile/topo.py)、[多对一带宽](profile/fanin.py) |
 | [results/](results/) | [主实验 45 组数据](results/stress-trials.csv)、[五档均值](results/stress-means.csv)、[性能曲线](results/pressure.svg)、[网关对照 A–C 和主实验 D/E](results/routing-6rps.csv) |
 | [tests/](tests/) | [路由测试](tests/test_v2.py)、[首页数据核验](tests/test_readme.py)、[常规回放模拟](tests/simulate_scale.py)、[高压回放模拟](tests/simulate_stress.py) |
-| [experiments/](experiments/) | [网关对照](experiments/gateway/README.md)与早期的[试跑](experiments/pilot/)、[基线](experiments/baseline/)、[负载均衡](experiments/load/)、[通信竞争](experiments/cca/)、[v1](experiments/v1/) 和 [v2](experiments/v2/) 实验 |
+| [experiments/](experiments/) | [网关对照](experiments/gateway/README.md)、[早期路由实验与代码](../README.md#其他实验与数据来源) |
 
 [首页复现说明](../README.md#无硬件快速验证)从仓库根目录开始。已在 `rla_pd/` 时，跳过第一条 `cd` 命令。`benchmarks/` 和 `experiments/` 下的 Python 程序用模块名启动，例如 `python3 -m benchmarks.run_stress --help`。`run_*` 负责启动实例和配置负载，`replay_*` 发送请求，`compare_*` 校验与汇总。

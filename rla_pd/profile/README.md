@@ -1,6 +1,6 @@
 # Qwen3-8B 单卡校准与八卡配比预测
 
-我们在单张海光 BW（gfx936）上测量 Qwen3-8B 的 Prefill 和 Decode 耗时，结合多对一传输带宽，估算 2P6D 到 6P2D 五种配比的稳态吞吐上限。校准环境为 SGLang 0.5.18、Torch 2.11、FP16、TP=1，page size 64，关闭 CUDA Graph。
+我们在单张海光 BW1000 DCU（gfx936）上测量 Qwen3-8B 的 Prefill 和 Decode 耗时，结合多对一传输带宽，估算 2P6D 到 6P2D 五种配比的稳态吞吐上限。校准环境为 SGLang 0.5.18、Torch 2.11、FP16、TP=1，page size 64，关闭 CUDA Graph。
 
 ## 选型
 
