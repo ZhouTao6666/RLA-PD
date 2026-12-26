@@ -47,7 +47,7 @@ h="""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" 
 <small>RLA-PD / 3P5D / Qwen3-8B FP16 / ToolAgent</small>
 <h1>从 2 到 10 RPS 的路由压力测试</h1>
 <p>每点为三次部署的均值。每组 600 条相同轨迹，保留突发到达，轮换策略顺序。横轴为目标平均请求速率。</p>"""
-pol={'load':('PD-Aware','#445575'),'rla':('RLA-v1','#bd5817'),'v2':('RLA-v2','#00766a')}
+pol={'load':('P/D Load-Aware','#445575'),'rla':('RLA-v1','#bd5817'),'v2':('RLA-v2','#00766a')}
 h+=''.join(f'<b style="color:{c}">● {n}　</b>' for n,c in pol.values())+'<section>'
 for m,title,unit in [('ttft95_ms','首 token P95（秒）',1000),('output_tps','输出吞吐（token/s）',1),('goodput','SLO 达标吞吐（请求/s）',1),('e2e95_ms','端到端 P95（秒）',1000)]:
  top=max(r[m] for r in totals)*1.1 or 1

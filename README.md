@@ -8,7 +8,7 @@
 
 RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生成的 token 总量。**RLA-v2 先选在途请求最少的卡，遇到并列才选预计剩余量最小的卡。** SGLang 负责 P/D 分离式推理，Mooncake HIP IPC 负责传输 KV 缓存。
 
-我们在单节点 8 张海光 DCU 上部署 Qwen3-8B（3P5D），回放 ToolAgent 轨迹。**6 RPS 下，相比同一客户端的 PD-Aware 基线，RLA-v2 的达标吞吐提升 24.19%，首 token 延迟 P95 降低 8.98%。** 端到端延迟 P95 增加 0.54 秒。在 8 和 10 RPS 下，PD-Aware、RLA-v1 和 RLA-v2 的达标率均低于 1%。
+我们在单节点 8 张海光 DCU 上部署 Qwen3-8B（3P5D），回放 ToolAgent 轨迹。**6 RPS 下，相比同一客户端的 P/D Load-Aware 基线，RLA-v2 的达标吞吐提升 24.19%，首 token 延迟 P95 降低 8.98%。** 端到端延迟 P95 增加 0.54 秒。在 8 和 10 RPS 下，P/D Load-Aware、RLA-v1 和 RLA-v2 的达标率均低于 1%。
 
 [核心代码](rla_pd/routing/rla.py) · [已有方法与项目贡献](#已有方法与项目贡献) · [核心算法](#核心算法) · [测试负载](#测试负载) · [主实验结果](#实测结果) · [复现步骤](#无硬件快速验证) · [代码导航](rla_pd/README.md)
 
@@ -20,17 +20,17 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 
 ## 已有方法与项目贡献
 
-主实验在同一个[自研 Python 客户端](rla_pd/benchmarks/replay_scale.py#L40-L52)中比较 **PD-Aware、RLA-v1 和 RLA-v2**。三者采用相同的 Prefill 规则，区别在于如何选择 Decode 实例。下表中 P 和 D 分别表示 Prefill 和 Decode。
+主实验在同一个[自研 Python 客户端](rla_pd/benchmarks/replay_scale.py#L40-L52)中比较 **P/D Load-Aware（主基线）、RLA-v1 和 RLA-v2**。三者采用相同的 Prefill 规则，区别在于如何选择 Decode 实例。下表中 P 和 D 分别表示 Prefill 和 Decode。
 
 | 策略与日志名 | 来源与用途 | 选卡规则 |
 |---|---|---|
 | [Round Robin](rla_pd/routing/load_router.py#L15-L20) `rr` | 经典轮询，项目复现的早期基线 | 按请求序号分别在 3 张 P 卡和 5 张 D 卡间轮转。 |
-| [PD-Aware](rla_pd/routing/load_router.py#L11-L34) `load` | 本项目用最小负载和最少请求规则实现的**主基线** | P 选未完成请求的输入 token 总量最少的卡，D 选在途请求最少的卡，并列时轮转。 |
+| [P/D Load-Aware](rla_pd/routing/load_router.py#L11-L34) `load` | 本项目命名并实现的**分阶段负载感知基线** | P 选未完成请求的输入 token 总量最少的卡，D 选在途请求最少的卡，并列时轮转。 |
 | [RLA-v1](rla_pd/routing/rla.py#L34-L38) `rla` | 本项目设计的第一版剩余长度感知路由 | 在并发限制内，允许候选 D 卡的在途请求数比最小值多 1 条，再选预计剩余 token 总量最少的卡。 |
 | [**RLA-v2**](rla_pd/routing/rla.py#L40-L45) `v2` | 本项目设计的第二版，**主要评估对象** | 选在途请求最少的 D 卡，仅在并列时比较预计剩余 token 总量，仍并列则轮转。 |
 | [CCA](rla_pd/routing/cca.py) `cca` | 本项目[早期探索](rla_pd/results/cca/comparison.csv)的通信竞争感知路由 | 当多张 D 卡的在途请求数并列最少时，用待传 KV 量和实测带宽估计传输代价，选代价最低的卡。 |
 
-主实验使用 SGLang 运行推理服务，客户端选卡后直接向 P、D 实例发送请求，**未经过 SGLang 官方网关**。我们另做了[补充消融实验](#补充消融实验)，在固定轮询策略下比较两条请求路径。
+主实验使用 SGLang 运行推理服务，客户端选卡后直接向 P、D 实例发送请求，**未经过 SGLang 官方网关**。[补充消融实验](#补充消融实验)分别比较请求路径和官方网关的两种路由策略。
 
 ## 核心算法
 
@@ -42,7 +42,7 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 
 例如，5 张 D 卡分别有 4、5、7、7、7 条在途请求，前两张卡预计还需生成 900 和 160 个 token。v1 选剩余量更少的第二张，v2 选请求数更少的第一张。如果前两张卡各有 5 条请求，且剩余量估计不变，两版都会选第二张。
 
-**并列有多常见？** [6 RPS 三轮记录](rla_pd/results/stress-trials.csv)显示，RLA-v2 共派发 1,800 次，其中 1,309 次（72.72%）有多张 Decode 卡的在途请求数并列最少。保持当时的负载和轮转起点不变，若改用 PD-Aware 的轮转规则，这些并列场景中有 **804 次（61.42%）** 会选中另一张卡。可用 [`tied_min` 和 `changed_vs_base`](rla_pd/benchmarks/compare_scale.py#L69-L73) 核对。
+**并列有多常见？** [6 RPS 三轮记录](rla_pd/results/stress-trials.csv)显示，RLA-v2 共派发 1,800 次，其中 1,309 次（72.72%）有多张 Decode 卡的在途请求数并列最少。保持当时的负载和轮转起点不变，若改用 P/D Load-Aware 的轮转规则，这些并列场景中有 **804 次（61.42%）** 会选中另一张卡。可用 [`tied_min` 和 `changed_vs_base`](rla_pd/benchmarks/compare_scale.py#L69-L73) 核对。
 
 ## 测试负载
 
@@ -54,11 +54,11 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 
 ## 实测结果
 
-**6 RPS 下，RLA-v2 相比 PD-Aware 的首 token 延迟 P95 降低 8.98%，达标吞吐提升 24.19%。** 三轮中，首 token 延迟 P95 均有降低，达标吞吐有两轮提高。累计达标请求从 350 条增至 431 条。输出吞吐提升 0.81%，端到端延迟 P95 增加 0.54 秒。
+**6 RPS 下，RLA-v2 相比 P/D Load-Aware 的首 token 延迟 P95 降低 8.98%，达标吞吐提升 24.19%。** 三轮中，首 token 延迟 P95 均有降低，达标吞吐有两轮提高。累计达标请求从 350 条增至 431 条。输出吞吐提升 0.81%，端到端延迟 P95 增加 0.54 秒。
 
 ### 五档压力测试
 
-单节点 8 张海光 DCU，Qwen3-8B FP16，TP=1，3P5D。目标 RPS 指平均到达速率。每档独立部署三轮，每轮在同一作业内轮换测试 PD-Aware、RLA-v1 和 RLA-v2。共 45 组、27,000 次回放，全部完成。Decode 在途数包含等待 Prefill 的请求。
+单节点 8 张海光 DCU，Qwen3-8B FP16，TP=1，3P5D。目标 RPS 指平均到达速率。每档独立部署三轮，每轮在同一作业内轮换测试 P/D Load-Aware、RLA-v1 和 RLA-v2。共 45 组、27,000 次回放，全部完成。Decode 在途数包含等待 Prefill 的请求。
 
 ![三种策略在五档到达速率下的首 token 延迟和达标吞吐](rla_pd/results/pressure.svg)
 
@@ -66,7 +66,7 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 
 ### 首 token 延迟 P95（TTFT，秒，越低越好）
 
-| 目标 RPS | PD-Aware（基线） | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
+| 目标 RPS | P/D Load-Aware | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
 |---:|---:|---:|---:|---:|---:|
 | 2 | 2.840 | **2.720** | 2.798 | -1.47% | 2/3 |
 | 4 | **2.791** | 2.800 | 2.927 | +4.86% | 1/3 |
@@ -80,7 +80,7 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 
 每轮 Goodput 为达标请求数除以该轮总用时，包含最后一条请求发出后的排空时间。达标要求为 TTFT ≤ 1 秒且 TPOT ≤ 100 毫秒。只输出一个 token 时仅检查 TTFT。
 
-| 目标 RPS | PD-Aware（基线） | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
+| 目标 RPS | P/D Load-Aware | RLA-v1 | RLA-v2 | v2 相对基线变化 | v2 优于基线的轮数 |
 |---:|---:|---:|---:|---:|---:|
 | 2 | 0.5257 | 0.5211 | **0.5584** | +6.22% | 2/3 |
 | 4 | 0.9046 | 0.9729 | **0.9990** | +10.42% | 2/3 |
@@ -88,7 +88,7 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 | 8 | **0.0337** | 0.0157 | 0.0182 | -45.91% | 2/3 |
 | 10 | **0.0082** | 0.0052 | 0.0026 | -68.68% | 0/3 |
 
-**8 和 10 RPS 下，参与五档测试的三种策略达标率都低于 1%。** v2 的平均 Goodput 分别比基线低 0.0155 和 0.0057 请求/秒。以 8 RPS 为例，PD-Aware 三轮分别有 2、1、10 条请求达标，v2 分别有 3、2、2 条。v2 前两轮的 Goodput 略高，第三轮的差距使三轮均值低于基线。
+**8 和 10 RPS 下，参与五档测试的三种策略达标率都低于 1%。** v2 的平均 Goodput 分别比基线低 0.0155 和 0.0057 请求/秒。以 8 RPS 为例，P/D Load-Aware 三轮分别有 2、1、10 条请求达标，v2 分别有 3、2、2 条。v2 前两轮的 Goodput 略高，第三轮的差距使三轮均值低于基线。
 
 <details>
 <summary>展开查看三种策略的输出吞吐、TPOT、端到端延迟和 SLO 达标数</summary>
@@ -97,19 +97,19 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 
 | 目标 RPS | 策略 | TPOT P95 (ms) | 端到端 P95 (s) | 输出吞吐 (token/s) | 达标数 / 总数 | 达标率 |
 |---:|---|---:|---:|---:|---:|---:|
-| 2 | PD-Aware | 61.73 | 23.420 | 281.00 | 498 / 1800 | 27.67% |
+| 2 | P/D Load-Aware | 61.73 | 23.420 | 281.00 | 498 / 1800 | 27.67% |
 | 2 | RLA-v1 | 61.67 | 23.092 | 281.34 | 493 / 1800 | 27.39% |
 | 2 | RLA-v2 | 61.62 | 23.355 | 281.49 | 528 / 1800 | 29.33% |
-| 4 | PD-Aware | 61.78 | 23.531 | 522.10 | 461 / 1800 | 25.61% |
+| 4 | P/D Load-Aware | 61.78 | 23.531 | 522.10 | 461 / 1800 | 25.61% |
 | 4 | RLA-v1 | 62.26 | 23.853 | 523.33 | 495 / 1800 | 27.50% |
 | 4 | RLA-v2 | 62.22 | 23.672 | 524.57 | 507 / 1800 | 28.17% |
-| 6 | PD-Aware | 62.28 | 24.064 | 701.58 | 350 / 1800 | 19.44% |
+| 6 | P/D Load-Aware | 62.28 | 24.064 | 701.58 | 350 / 1800 | 19.44% |
 | 6 | RLA-v1 | 62.18 | 24.768 | 703.03 | 377 / 1800 | 20.94% |
 | 6 | RLA-v2 | 61.89 | 24.604 | 707.26 | 431 / 1800 | 23.94% |
-| 8 | PD-Aware | 66.80 | 37.343 | 689.85 | 13 / 1800 | 0.72% |
+| 8 | P/D Load-Aware | 66.80 | 37.343 | 689.85 | 13 / 1800 | 0.72% |
 | 8 | RLA-v1 | 67.28 | 38.054 | 696.23 | 6 / 1800 | 0.33% |
 | 8 | RLA-v2 | 67.63 | 38.164 | 691.48 | 7 / 1800 | 0.39% |
-| 10 | PD-Aware | 67.57 | 48.975 | 699.04 | 3 / 1800 | 0.17% |
+| 10 | P/D Load-Aware | 67.57 | 48.975 | 699.04 | 3 / 1800 | 0.17% |
 | 10 | RLA-v1 | 67.73 | 48.424 | 680.74 | 2 / 1800 | 0.11% |
 | 10 | RLA-v2 | 67.48 | 49.329 | 688.18 | 1 / 1800 | 0.06% |
 
@@ -125,21 +125,24 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 
 ## 补充消融实验
 
-**固定 Round Robin 策略后，SGLang 官方网关与客户端直连的性能相差多少？**
+在 ToolAgent 6 RPS 下，我们用官方网关的 Round Robin（RR）作共同对照，分别改变请求路径和路由策略。每轮三组共享同一组 3P5D 实例，按相同的到达时间表各回放 600 条请求。下表给出三轮均值，达标数按三轮累计。
 
-我们固定 Prefill 和 Decode 两侧的轮询策略，在 6 RPS 下比较两种请求路径。每轮两组共享同一组 3P5D 实例，按相同的到达时间表各回放 600 条请求。下表给出三轮均值，达标数按三轮累计。
-
-| 请求路径 | TTFT P95 (s) | TPOT P95 (ms) | 输出吞吐 (token/s) | Goodput (请求/s) | 达标数 / 总数 |
+| 请求路径与策略 | TTFT P95 (s) ↓ | TPOT P95 (ms) ↓ | 输出吞吐 (token/s) ↑ | Goodput (请求/s) ↑ | 达标数 / 总数 |
 |---|---:|---:|---:|---:|---:|
-| SGLang 官方网关 RR | 11.397 | 65.76 | 647.44 | 0.5731 | 235 / 1800 |
-| 自研客户端直连 RR | 11.074 | 65.90 | 678.02 | 0.7937 | 311 / 1800 |
+| A · SGLang 官方网关 RR | 11.397 | 65.76 | 647.44 | 0.5731 | 235 / 1800 |
+| B · SGLang 官方网关 Power of Two | 14.856 | 65.42 | 657.50 | 0.5182 | 210 / 1800 |
+| C · 自研客户端直连 RR | 11.074 | 65.90 | 678.02 | 0.7937 | 311 / 1800 |
 
-客户端直连的 Goodput 三轮均更高，平均多 0.2206 请求/秒，TTFT P95 有两轮更低。**两组都没有使用 RLA。** 这项消融衡量整条请求路径的差异，包含请求构造、网关转发和 P/D 配对，无法单独估算网关转发耗时。
+**固定 Round Robin（A 与 C）** 后，客户端直连的 Goodput 三轮均高于官方网关，平均多 0.2206 请求/秒，TTFT P95 有两轮更低。两条路径在请求构造、网关转发和 P/D 配对上都有差异，无法单独估算网关转发耗时。
+
+**固定 SGLang 官方网关（A 与 B）** 后，Power of Two 三轮的 Goodput 均低于 RR，TTFT P95 均高于 RR。按三轮均值计算，Power of Two 的 **Goodput 低 9.59%，TTFT P95 高 30.34%**，同时输出吞吐高 1.55%，TPOT P95 低 0.52%。
+
+三组均未使用 RLA。RLA-v2 的收益以[主实验](#实测结果)中同一客户端的 P/D Load-Aware 为基线。
 
 <details>
 <summary>展开查看网关配置、补测顺序和逐轮数据</summary>
 
-[逐轮记录](rla_pd/results/routing-6rps.csv)中，A 为官方网关 RR，C 为客户端 RR（`client_rr`）。上表仅使用 A 和 C。同批测得的 B 为官方网关 Power of Two，改变了路由策略，因此单独保留在数据文件中。D、E 为主实验已有的 PD-Aware 和 RLA-v2 记录。
+[逐轮记录](rla_pd/results/routing-6rps.csv)中，A、B、C 分别对应 `gw_rr`、`gw_p2c`、`client_rr`。D、E 来自主实验的 P/D Load-Aware 和 RLA-v2，未计入上表。
 
 集群使用 `sglang-router 0.3.2`，网关策略分别为 [`round_robin`](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/bindings/python/src/sglang_router/router_args.py#L24-L33) 和 [`power_of_two`](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/src/policies/power_of_two.rs#L46-L84)。
 
@@ -163,7 +166,7 @@ python3 -B -m tests.simulate_stress
 python3 -m benchmarks.stress_report results/stress-trials.csv build
 ```
 
-浏览器打开 build/stress.html 查看曲线。原始数据按 workload、rep、policy 分组，load、rla、v2 分别代表 PD-Aware、RLA-v1、RLA-v2。
+浏览器打开 build/stress.html 查看曲线。原始数据按 workload、rep、policy 分组，load、rla、v2 分别代表 P/D Load-Aware、RLA-v1、RLA-v2。
 
 ## 在集群复跑
 

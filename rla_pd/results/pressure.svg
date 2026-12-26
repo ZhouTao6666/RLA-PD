@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="sans-serif" fill="#19354b" font-size="15">
 <rect width="960" height="360" rx="16" fill="#f5f8fc"/>
 <text x="32" y="35" font-weight="bold">ToolAgent  /  3P5D  ·  3 runs per rate</text>
-<circle cx="547" cy="29" r="5" fill="#435d86"/><text x="559" y="35">PD-Aware</text>
+<circle cx="495" cy="29" r="5" fill="#435d86"/><text x="507" y="35">P/D Load-Aware</text>
 <circle cx="681" cy="29" r="5" fill="#bc5313"/><text x="693" y="35">RLA-v1</text>
 <circle cx="815" cy="29" r="5" fill="#007966"/><text x="827" y="35">RLA-v2</text>
 <text x="70" y="77" font-size="18" font-weight="bold">Time to first token · P95 (s)</text>

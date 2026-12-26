@@ -14,11 +14,11 @@
 
 | 目录 | 主要入口 |
 |---|---|
-| [routing/](routing/) | [RLA-v1 与 v2](routing/rla.py#L34-L45)、[PD-Aware](routing/load_router.py)、[通信竞争感知路由](routing/cca.py) |
+| [routing/](routing/) | [RLA-v1 与 v2](routing/rla.py#L34-L45)、[P/D Load-Aware](routing/load_router.py)、[通信竞争感知路由](routing/cca.py) |
 | [benchmarks/](benchmarks/) | [2/4/6 RPS](benchmarks/run_scale.py)、[8/10 RPS](benchmarks/run_stress.py)、[汇总报告](benchmarks/stress_report.py) |
 | [scripts/](scripts/) | [准备数据](scripts/fetch.sh)、[提交常规作业](scripts/submit_scale.sh)、[提交压力测试](scripts/submit_stress.sh) |
 | [profile/](profile/) | [单卡校准与配比预测](profile/README.md)、[拓扑](profile/topo.py)、[多对一带宽](profile/fanin.py) |
-| [results/](results/) | [主实验 45 组数据](results/stress-trials.csv)、[五档均值](results/stress-means.csv)、[性能曲线](results/pressure.svg)、[网关补充消融（A、C 组）](results/routing-6rps.csv) |
+| [results/](results/) | [主实验 45 组数据](results/stress-trials.csv)、[五档均值](results/stress-means.csv)、[性能曲线](results/pressure.svg)、[网关补充消融（A、B、C 组）](results/routing-6rps.csv) |
 | [tests/](tests/) | [路由测试](tests/test_v2.py)、[常规回放模拟](tests/simulate_scale.py)、[高压回放模拟](tests/simulate_stress.py) |
 | [experiments/](experiments/) | 早期的[试跑](experiments/pilot/)、[基线](experiments/baseline/)、[负载均衡](experiments/load/)、[通信竞争](experiments/cca/)、[v1](experiments/v1/) 和 [v2](experiments/v2/) 实验 |
 

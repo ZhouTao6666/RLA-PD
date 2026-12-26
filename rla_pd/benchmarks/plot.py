@@ -12,9 +12,9 @@ def plot_pressure():
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="sans-serif" fill="#19354b" font-size="15">',
            '<rect width="960" height="360" rx="16" fill="#f5f8fc"/>',
            '<text x="32" y="35" font-weight="bold">ToolAgent  /  3P5D  ·  3 runs per rate</text>']
-    styles = [('load','PD-Aware','#435d86'),('rla','RLA-v1','#bc5313'),('v2','RLA-v2','#007966')]
+    styles = [('load','P/D Load-Aware','#435d86'),('rla','RLA-v1','#bc5313'),('v2','RLA-v2','#007966')]
     for j,(_,name,color) in enumerate(styles):
-        x = 547 + j*134
+        x = (495, 681, 815)[j]
         svg.append(f'<circle cx="{x}" cy="29" r="5" fill="{color}"/><text x="{x+12}" y="35">{name}</text>')
     for x,metric,title,top in [(70,'ttft95_ms','Time to first token · P95 (s)',40),(554,'goodput','SLO goodput (requests/s)',1.2)]:
         svg.append(f'<text x="{x}" y="77" font-size="18" font-weight="bold">{title}</text>')
