@@ -1,7 +1,7 @@
 import json,hashlib,subprocess,concurrent.futures,pathlib,time
 P=pathlib.Path
 root=P('../../../models/Qwen3-8B')
-root.mkdir(exist_ok=True)
+root.mkdir(parents=True, exist_ok=True)
 def fetch(f):
  name=f['Path']
  assert P(name).name==name

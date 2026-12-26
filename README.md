@@ -4,23 +4,23 @@
 
 *Python · SGLang · Mooncake · HIP IPC · Remaining-Length-Aware Routing*
 
-两张 Decode 卡各有 5 条在途请求，一张预计还要生成 900 个 token，另一张预计只剩 160 个。新请求该发给谁？
+两张 Decode 卡各有 5 条在途请求，一张预计还要生成 900 个 token，另一张只剩 160 个。新请求该发给谁？
 
-RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生成的 token 总量。**RLA-v2 先选在途请求最少的卡，遇到并列才选预计剩余量最小的卡。** SGLang 负责 P/D 分离式推理，Mooncake HIP IPC 负责传输 KV 缓存。
+**RLA-v2 先选在途请求最少的 Decode 卡，遇到并列才选预计剩余 token 总量最少的卡。** 因此上例中，客户端会把新请求发给第二张卡。它根据输入长度和流式生成进度估计剩余量。
 
-我们在单节点 8 张海光 DCU 上部署 Qwen3-8B（3P5D），回放 ToolAgent 轨迹。**6 RPS 下，相比同一客户端的 P/D Load-Aware 基线，RLA-v2 的达标吞吐提升 24.19%，首 token 延迟 P95 降低 8.98%。** 端到端延迟 P95 增加 0.54 秒。在 8 和 10 RPS 下，P/D Load-Aware、RLA-v1 和 RLA-v2 的达标率均低于 1%。
+在单节点 8 张海光 DCU 上部署 Qwen3-8B（3P5D），按 **6 RPS** 回放 ToolAgent 轨迹。与同一客户端的 P/D Load-Aware 相比，RLA-v2 的 **SLO 达标吞吐提升 24.19%，首 token 延迟 P95 降低 8.98%**（TTFT ≤ 1 秒，TPOT ≤ 100 毫秒）。端到端延迟 P95 增加 0.54 秒。到 8 和 10 RPS 时，三种主实验策略的达标率均低于 1%。
 
-[核心代码](rla_pd/routing/rla.py) · [已有方法与项目贡献](#已有方法与项目贡献) · [核心算法](#核心算法) · [测试负载](#测试负载) · [主实验结果](#实测结果) · [复现步骤](#无硬件快速验证) · [代码导航](rla_pd/README.md)
+[核心代码](rla_pd/routing/rla.py) · [方法与贡献](#已有方法与项目贡献) · [系统架构](#系统架构) · [预测精度](#预测器精度验证) · [主实验](#实测结果) · [网关对照](#补充消融实验) · [快速验证](#无硬件快速验证) · [代码导航](rla_pd/README.md)
 
 ## 为什么选 3P5D
 
-我们根据 Qwen3-8B 的单卡实测延迟和卡间多对一带宽，[预测了 2P6D 到 6P2D 五种配比的吞吐上限](rla_pd/profile/README.md#选型)。当 Prefill 批大小为 1、Decode 批大小为 8 时，2P6D 的六类负载综合得分最高，但在 ToolAgent 和合成长输入负载上都受限于 Prefill。
+3P5D 用 3 张卡做 Prefill（P），5 张卡做 Decode（D）。我们结合 Qwen3-8B 的单卡实测延迟和卡间多对一带宽，[预测了五种配比的吞吐上限](rla_pd/profile/README.md#选型)。假设 Prefill 批大小为 1、Decode 批大小为 8，2P6D 的六类负载综合得分最高，但在 ToolAgent 和合成长输入负载上都受限于 Prefill。调一张卡给 Prefill 后，**3P5D 在这两类目标负载上均排名第一**。
 
-把一张卡从 Decode 调给 Prefill 后，**3P5D 在这两类目标负载上的[预测吞吐](rla_pd/results/profile/ranking.csv)均排名第一**，因此后续路由实验固定采用 3P5D。
+最初选型使用了 ToolAgent 全部 21,073 条有效记录，包含后续测试窗口。事后[仅用历史窗口复核](rla_pd/profile/README.md#仅用历史窗口复核)，五种配比的排名不变，3P5D 的预测上限从 6.414 变为 6.422 请求/秒。线上只测了 3P5D，容量估算不代表 SLO 达标吞吐。
 
 ## 已有方法与项目贡献
 
-主实验在同一个[自研 Python 客户端](rla_pd/benchmarks/replay_scale.py#L40-L52)中比较 **P/D Load-Aware（主基线）、RLA-v1 和 RLA-v2**。三者采用相同的 Prefill 规则，区别在于如何选择 Decode 实例。下表中 P 和 D 分别表示 Prefill 和 Decode。
+主实验在同一个[自研 Python 客户端](rla_pd/benchmarks/replay_scale.py#L40-L52)中比较 **P/D Load-Aware（主基线）、RLA-v1 和 RLA-v2**。三者采用相同的 Prefill 规则，区别在于如何选择 Decode 实例。
 
 | 策略与日志名 | 来源与用途 | 选卡规则 |
 |---|---|---|
@@ -30,35 +30,78 @@ RLA-PD 在 Python 客户端跟踪流式生成进度，估计每张卡还需生�
 | [**RLA-v2**](rla_pd/routing/rla.py#L40-L45) `v2` | 本项目设计的第二版，**主要评估对象** | 选在途请求最少的 D 卡，仅在并列时比较预计剩余 token 总量，仍并列则轮转。 |
 | [CCA](rla_pd/routing/cca.py) `cca` | 本项目[早期探索](rla_pd/results/cca/comparison.csv)的通信竞争感知路由 | 当多张 D 卡的在途请求数并列最少时，用待传 KV 量和实测带宽估计传输代价，选代价最低的卡。 |
 
-主实验使用 SGLang 运行推理服务，客户端选卡后直接向 P、D 实例发送请求，**未经过 SGLang 官方网关**。[补充消融实验](#补充消融实验)分别比较请求路径和官方网关的两种路由策略。
+主实验通过自研客户端直连 SGLang 实例。`load` 是项目自行实现的基线，未调用 SGLang 官方网关的 Load-Aware。官方网关只出现在[补充消融实验](#补充消融实验)中。
+
+## 系统架构
+
+![RLA-PD 在客户端选择一对 Prefill 和 Decode 实例，Mooncake HIP IPC 传输 KV 缓存，流式响应更新剩余量](rla_pd/results/architecture.svg)
+
+[客户端](rla_pd/benchmarks/replay_scale.py#L34-L55)先选定一对 P、D 实例，再用同一个 `bootstrap_room` 并发派发。P 计算并传输 KV 缓存，D 流式返回生成进度。进度更新只影响后续请求的选卡，已派发的请求留在原实例上。D 的在途请求数包含等待 Prefill 的请求。
 
 ## 核心算法
 
-[Past-Future Scheduler](https://arxiv.org/abs/2507.10150) 等已有研究利用历史输出分布和生成进度预测请求长度。本项目把按输入长度分桶的条件中位数用于 **Decode 实例选择**，具体实现集中在 [routing/rla.py](rla_pd/routing/rla.py)。
+[Past-Future Scheduler](https://arxiv.org/abs/2507.10150) 等工作利用历史输出分布和生成进度预测请求长度。我们将按输入长度分桶的条件中位数用于 **Decode 实例选择**。预测器和路由器都在 [routing/rla.py](rla_pd/routing/rla.py)。
 
-1. [预测器](rla_pd/routing/rla.py#L12-L22)将 12,633 条 ToolAgent 历史请求按输入长度分桶，在每个桶内按输出长度排序。
-2. [估计剩余长度](rla_pd/routing/rla.py#L24-L32)时，若请求已生成 `k` 个 token 且仍未结束，就取桶内历史输出长度 `L > k` 的样本，计算 `L − k` 的中位数。符合条件的样本少于 50 条时，改用全部桶中满足同一条件的样本。
-3. 路由器[派发请求](rla_pd/routing/rla.py#L56-L72)时按 `k = 0` 计入所选 Decode 卡，收到流式进度后用新估计[更新负载](rla_pd/routing/rla.py#L74-L81)，请求结束时移除。选卡时只使用已知信息。
+1. [建立历史分布](rla_pd/routing/rla.py#L12-L22)时，把 12,633 条历史请求按输入长度的二进制位数分桶，例如 128–255 个 token 落在同一桶。桶内按输出长度排序。
+2. 对于已生成 `k` 个 token 且仍未结束的请求，[预测器](rla_pd/routing/rla.py#L24-L32)只看桶内输出长度 `L > k` 的样本，取 `L − k` 的中位数。符合条件的样本少于 50 条时，改用所有桶中 `L > k` 的样本。若仍无样本，返回 1。
+3. [路由器](rla_pd/routing/rla.py#L56-L90)为每张 Decode 卡维护剩余 token 总量。派发时按 `k = 0` 登记，收到新进度时用新估计替换旧值，请求结束时扣除最后一次估计。
 
-例如，5 张 D 卡分别有 4、5、7、7、7 条在途请求，前两张卡预计还需生成 900 和 160 个 token。v1 选剩余量更少的第二张，v2 选请求数更少的第一张。如果前两张卡各有 5 条请求，且剩余量估计不变，两版都会选第二张。
+### 从 RLA-v1 到 RLA-v2
 
-**并列有多常见？** [6 RPS 三轮记录](rla_pd/results/stress-trials.csv)显示，RLA-v2 共派发 1,800 次，其中 1,309 次（72.72%）有多张 Decode 卡的在途请求数并列最少。保持当时的负载和轮转起点不变，若改用 P/D Load-Aware 的轮转规则，这些并列场景中有 **804 次（61.42%）** 会选中另一张卡。可用 [`tied_min` 和 `changed_vs_base`](rla_pd/benchmarks/compare_scale.py#L69-L73) 核对。
+预测会有误差。v1 可能因为预计剩余量较低，选中一张已经多接了 1 条请求的卡。为限制误判对并发数的影响，v2 只在请求数并列时使用预测。例如，若五张卡各有 4、5、7、7、7 条请求，前两张预计还剩 900 和 160 个 token，v1 会选第二张，v2 会选第一张。
+
+[6 RPS 三轮记录](rla_pd/results/stress-trials.csv)中，每种策略派发 1,800 次。v1 有 **267 次（14.83%）** 选中了在途请求数高于最小值的卡，v2 为 0 次。v2 有 **1,309 次（72.72%）** 遇到最小值并列，其中 **804 次（61.42%）** 与基线轮转规则选了不同的卡。
+
+[统计选卡差异](rla_pd/benchmarks/compare_scale.py#L69-L75)时，我们在 v2 每次派发的负载和轮转起点上重算基线选择。这 804 次只能说明预测改变了选卡，无法判断单条请求是否变快。
 
 ## 测试负载
 
-主实验和补充实验都回放同一组 **600 条请求**。我们从 [Mooncake FAST’25 ToolAgent](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) 的 23,608 条记录中保留输入、输出长度均为正且总长不超过 16,384 个 token 的请求。以第 2,214 秒为界，按到达时间取[切分后的第 451–1,050 条](rla_pd/benchmarks/run_scale.py#L27-L32)。下图只统计这个测试窗口，每条请求计一次。
+[Mooncake FAST’25 ToolAgent](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) 提供请求时间、输入输出长度和前缀信息。23,608 条记录中，21,073 条满足输入、输出长度均为正且总长不超过 16,384 个 token。下表按[到达时间](rla_pd/benchmarks/run_scale.py#L27-L32)列出路由实验使用的三个窗口。
+
+| 有效记录的时间范围或顺序 | 请求数 | 用途 |
+|---|---:|---|
+| 早于第 2,214 秒 | 12,633 | 建立剩余长度预测器的历史分布 |
+| 从第 2,214 秒起的第 1–450 条 | 450 | 离线验证预测误差 |
+| 从第 2,214 秒起的第 451–1,050 条 | 600 | 五档主实验和网关补充实验复用的测试窗口 |
+
+[回放程序](rla_pd/benchmarks/traces.py)根据长度和 `hash_ids` 合成 token ID，模拟共享前缀。它按目标速率等比例缩放到达间隔，保留突发流量。每条请求的实际输出长度通过 `max_new_tokens` 和 `ignore_eos=True` 固定。[路由器](rla_pd/benchmarks/replay_scale.py#L40-L52)只接收请求编号、输入长度和随后观察到的生成进度，无法提前读取目标输出长度。
 
 ![ToolAgent 测试窗口的输入长度分布，600 条请求中有 263 条集中在 6K 到 8K 区间，占 43.83%](rla_pd/results/prompt-lengths.svg)
 
-输入长度中位数为 **6,171** 个 token，P95 为 **13,337** 个 token。输入长度至少为 8K 的 75 条请求占总数的 **12.50%**，贡献了 **25.89%** 的输入 token。
+| 测试窗口长度（token） | 均值 | 中位数 | P95 | 最大值 |
+|---|---:|---:|---:|---:|
+| 输入 | 5,751.75 | 6,171 | 13,337 | 15,666 |
+| 输出 | 147.90 | 26 | 554 | 2,000 |
+
+75 条输入至少 8,192 个 token 的请求只占 **12.50%**，却贡献了 **25.89%** 的输入 token。输出长度也有明显差异，半数请求最多生成 26 个 token，最长的要生成 2,000 个。
+
+## 预测器精度验证
+
+在 450 条验证请求上，比较两种预测器的平均绝对误差（MAE，单位为 token）。两者都只使用仍可能继续生成的历史样本，区别在于是否按输入长度分桶。分桶后，**刚派发时的 MAE 降低 22.25%，已生成 16 个 token 时降低 28.92%**。在测量的 64、128 和 256 个 token 三个位置，降幅均不足 1.5%。
+
+<details>
+<summary>查看各生成位置的样本数和预测误差</summary>
+
+| 已生成 token 数 | 仍在生成的请求数 | 全局条件中位数 MAE | RLA 分桶 MAE | MAE 变化 |
+|---:|---:|---:|---:|---:|
+| 0 | 450 | 135.284 | 105.186 | -22.25% |
+| 16 | 319 | 180.668 | 128.411 | -28.92% |
+| 32 | 184 | 173.804 | 160.071 | -7.90% |
+| 64 | 153 | 143.157 | 141.830 | -0.93% |
+| 128 | 144 | 133.715 | 132.378 | -1.00% |
+| 256 | 117 | 115.487 | 113.761 | -1.49% |
+
+每行只评估实际输出长度超过该位置的请求，跨行样本构成不同。可用[验证脚本](rla_pd/benchmarks/evaluate_rla.py)复算[逐窗口误差表](rla_pd/results/v1/rla-validation.csv)中 `window=all` 的 `conditional_mae` 和 `rla_mae`。这组指标衡量预测精度，路由性能由下方在线实验评估。
+
+</details>
 
 ## 实测结果
 
-**6 RPS 下，RLA-v2 相比 P/D Load-Aware 的首 token 延迟 P95 降低 8.98%，达标吞吐提升 24.19%。** 三轮中，首 token 延迟 P95 均有降低，达标吞吐有两轮提高。累计达标请求从 350 条增至 431 条。输出吞吐提升 0.81%，端到端延迟 P95 增加 0.54 秒。
-
 ### 五档压力测试
 
-单节点 8 张海光 DCU，Qwen3-8B FP16，TP=1，3P5D。目标 RPS 指平均到达速率。每档独立部署三轮，每轮在同一作业内轮换测试 P/D Load-Aware、RLA-v1 和 RLA-v2。共 45 组、27,000 次回放，全部完成。Decode 在途数包含等待 Prefill 的请求。
+单节点 8 张海光 DCU，Qwen3-8B FP16，TP=1，3P5D。[每个实例](rla_pd/benchmarks/run_scale.py#L59-L74)的上下文上限为 16,384 个 token，最多同时运行 8 条请求，KV 页大小为 64 个 token，关闭 CUDA Graph。
+
+目标 RPS 是平均每秒到达的请求数。每档独立部署三轮，每轮在同一作业内轮换三种策略的测试顺序。共 45 组、27,000 次回放，全部完成。额外的固定长输入测试与网关实验单独统计。
 
 ![三种策略在五档到达速率下的首 token 延迟和达标吞吐](rla_pd/results/pressure.svg)
 
@@ -115,11 +158,35 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 
 </details>
 
+### 6 RPS 下的收益与代价
+
+- v2 比基线**多了 81 条达标请求**。基线三轮分别有 106、102、142 条达标，v2 为 103、138、190 条。累计达标率从 350/1,800（19.44%）升至 431/1,800（23.94%），增加 4.50 个百分点。两组共 3,600 次回放，TPOT 超过 100 毫秒的请求为 0，所有未达标请求都超过了 1 秒的 TTFT 门槛。
+- v2 的 TTFT P95 三轮均降低，Goodput 有两轮提高。输出吞吐只提高 0.81%（701.58 → 707.26 token/s），端到端延迟 P95 增加 0.54 秒（24.064 → 24.604 秒）。24.19% 衡量的是达标吞吐增幅。
+
+<details>
+<summary>同一批请求换用不同的 TTFT 门槛，结论会变吗？</summary>
+
+固定 TPOT ≤ 100 毫秒，对原有 6 RPS 日志[离线重算](rla_pd/benchmarks/slo_sensitivity.py)。七档门槛下，v2 的平均 Goodput 均高于基线，但增幅从 2.63% 到 43.13% 不等。各行共用相同的请求和计时，不能算作独立重复实验。
+
+| TTFT 上限（ms） | P/D Load-Aware（请求/s） | RLA-v2（请求/s） | Goodput 变化 | v2 优于基线的轮数 |
+|---:|---:|---:|---:|---:|
+| 500 | 0.1266 | 0.1462 | +15.48% | 2/3 |
+| 750 | 0.3586 | 0.5133 | +43.13% | 3/3 |
+| 1000 | 0.9226 | 1.1457 | +24.19% | 2/3 |
+| 1250 | 1.5156 | 1.5789 | +4.18% | 2/3 |
+| 1500 | 2.0374 | 2.1392 | +5.00% | 2/3 |
+| 2000 | 2.9754 | 3.1378 | +5.46% | 3/3 |
+| 3000 | 3.9583 | 4.0623 | +2.63% | 3/3 |
+
+[逐轮达标数和用时](rla_pd/results/slo-6rps.csv)可复算整张表。1,000 毫秒一行沿用主实验预设门槛。
+
+</details>
+
 ### 如何解读实验
 
-- [回放程序](rla_pd/benchmarks/replay_scale.py#L40-L62)使用合成 token ID、模拟共享前缀，按轨迹固定每条请求的输出长度。TTFT 从客户端开始路由计至首次收到生成进度。请求完成只表示回放成功，SLO 另行逐条判定。
-- 五档实验中的三种策略都维护预测状态以便核对决策，仅两版 RLA 用预测参与选卡。实验比较选卡规则，未单独测量预测器开销。
-- 2/4/6 和 8/10 RPS 分两批运行，物理节点有差异。同档三轮复用同一条轨迹，结果适合做同档配对比较，不能据此推断其他工作负载下的收益。
+- TTFT 从客户端开始路由计至首次收到生成进度。回放成功和达到 SLO 分开统计。
+- 三种策略都维护预测状态以便核对决策，仅两版 RLA 使用预测选卡。实验没有单独测量预测器开销。
+- 2/4/6 和 8/10 RPS 分两批运行，物理节点有差异。三轮复用相同的请求轨迹，适合做同档配对比较。其他负载、模型和跨节点场景仍需单独验证。
 
 [45 组逐轮数据](rla_pd/results/stress-trials.csv) · [15 组策略均值](rla_pd/results/stress-means.csv) · [汇总代码](rla_pd/benchmarks/stress_report.py) · [交互图表源文件](rla_pd/results/stress.html)
 
@@ -137,7 +204,7 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 
 **固定 SGLang 官方网关（A 与 B）** 后，Power of Two 三轮的 Goodput 均低于 RR，TTFT P95 均高于 RR。按三轮均值计算，Power of Two 的 **Goodput 低 9.59%，TTFT P95 高 30.34%**，同时输出吞吐高 1.55%，TPOT P95 低 0.52%。
 
-三组均未使用 RLA。RLA-v2 的收益以[主实验](#实测结果)中同一客户端的 P/D Load-Aware 为基线。
+A、B、C 均未使用 RLA，与主实验分属不同批次。RLA-v2 的收益以[主实验](#实测结果)中同一客户端的 P/D Load-Aware 为基线。
 
 <details>
 <summary>展开查看网关配置、补测顺序和逐轮数据</summary>
@@ -146,47 +213,70 @@ TPOT 为每个请求首个 token 之后的平均生成间隔，单 token 请求�
 
 集群使用 `sglang-router 0.3.2`，网关策略分别为 [`round_robin`](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/bindings/python/src/sglang_router/router_args.py#L24-L33) 和 [`power_of_two`](https://github.com/sgl-project/sglang/blob/v0.5.18/sgl-model-gateway/src/policies/power_of_two.rs#L46-L84)。
 
-6 RPS 补测复用[相同的 Worker 参数](rla_pd/benchmarks/run_scale.py#L59-L74)和[回放时间表](rla_pd/benchmarks/run_scale.py#L27-L45)。每轮重启 3 个 Prefill 和 5 个 Decode 实例并预热，轮内共享这 8 个实例。三轮依次按 A → B → C、B → C → A、C → A → B 运行。
-
-- A、B 分别启动 `sglang_router.launch_router`，启用 `--pd-disaggregation` 和 `--disable-retries`。`--policy`、`--prefill-policy` 和 `--decode-policy` 在 A 中均为 `round_robin`，在 B 中均为 `power_of_two`。注册 3 个带 bootstrap 端口的 Prefill 地址和 5 个 Decode 地址，待全部健康后向网关的 `/generate` 发送流式请求。
-- C 以从 0 开始的请求序号 `i` 分别选择第 `i % 3` 个 Prefill 实例和第 `i % 5` 个 Decode 实例，使用相同的 `bootstrap_room` 向两端并发提交请求。
-- 三组均按轨迹固定输出长度，使用 `temperature=0` 和 `ignore_eos=True`。TTFT 从客户端开始派发计至首次收到生成进度。可用[逐轮记录](rla_pd/results/routing-6rps.csv)中的 `passed / seconds` 复算 Goodput，再按策略取三轮均值。网关补测脚本尚未收录。
+[网关实验脚本与复跑说明](rla_pd/experiments/gateway/README.md)包含网关注册、回放、计时、校验和汇总步骤。每轮重新部署并预热 3P5D，三轮依次按 A → B → C、B → C → A、C → A → B 运行。A、B 同时设置全局、Prefill 和 Decode 策略，关闭重试。C 按请求序号分别在 3 个 P 和 5 个 D 中轮转。
 
 </details>
 
 ## 无硬件快速验证
 
-从仓库根目录开始，使用 Python 3.10+ 标准库执行。测试使用模拟服务和合成样本，不会提交作业。
+从仓库根目录开始，使用 Python 3.10+ 标准库即可。以下命令使用仓库自带的匿名汇总和模拟服务，无需权重、DCU 或集群账号。
 
 ```bash
 cd rla_pd
 python3 -B -m unittest discover -s tests
+python3 -B -m unittest experiments.gateway.test_gateway
 python3 -B -m tests.simulate_scale
 python3 -B -m tests.simulate_stress
-python3 -m benchmarks.stress_report results/stress-trials.csv build
+python3 -B -m benchmarks.stress_report results/stress-trials.csv build
+python3 -B -m benchmarks.slo_sensitivity
 ```
 
-浏览器打开 build/stress.html 查看曲线。原始数据按 workload、rep、policy 分组，load、rla、v2 分别代表 P/D Load-Aware、RLA-v1、RLA-v2。
+[表格测试](rla_pd/tests/test_readme.py)会从 CSV 重算首页的主实验、网关消融、预测误差和 SLO 数据。用浏览器打开 `build/stress.html` 查看五档曲线。最后一条命令核对原始门槛的达标数与用时，打印七档门槛下的 Goodput。仓库只发布汇总，逐请求日志留在本地。
+
+还可以在 CPU 上运行[真实网关回环测试](rla_pd/experiments/gateway/README.md#真实网关回环测试)，用 8 个模拟实例验证 A、B、C 的请求路径。
+
+### 用公开轨迹复算预测结果
+
+继续在 `rla_pd/` 运行。`--toolagent` 只下载本实验需要的一份公开轨迹，校验 SHA-256 并生成合成负载。下面三条 `--dry-run` 命令只检查回放计划和 token 长度。
+
+```bash
+bash scripts/fetch.sh --toolagent
+python3 -B -m benchmarks.evaluate_rla
+python3 -B -m benchmarks.plot --prompt-lengths
+python3 -B profile/predict.py results/profile --history-check
+python3 -B -m benchmarks.run_scale --p 3 --context 16384 --rep 1 --dry-run
+python3 -B -m benchmarks.run_stress --p 3 --context 16384 --rep 1 --dry-run
+python3 -B -m experiments.gateway.run --rep 1 --dry-run
+```
+
+以上命令会重建预测误差表、输入长度图和历史配比表。完整的六类负载选型需用 `bash scripts/fetch.sh` 准备全部轨迹，具体见[单卡校准与配比预测](rla_pd/profile/README.md)。
 
 ## 在集群复跑
 
-以下命令用于复跑五档主实验。
+<details>
+<summary>展开查看运行环境、作业资源和汇总命令</summary>
 
-测试环境为 SGLang 0.5.18、PyTorch 2.11、Apptainer 1.2.4 和 Slurm。需要支持海光 DCU 的 SGLang 镜像及 aiohttp、Mooncake、HIP IPC。检查 [scripts/launch.sh](rla_pd/scripts/launch.sh) 中的 /opt/hyhal 挂载、HIP_VISIBLE_DEVICES 和作业资源，按集群需要设置 SBATCH_PARTITION。从仓库根目录执行 `cd rla_pd` 后再运行下列命令。镜像和模型路径相对于这个目录分别为 `../../sglang.sif` 和 `../../../models/Qwen3-8B`。
+在 `rla_pd/` 中先完成上方轨迹准备。实测环境使用 SGLang 0.5.18、PyTorch 2.11、Apptainer 1.2.4 和 Slurm。镜像需支持海光 DCU、Mooncake HIP IPC 和 `aiohttp`。检查 [scripts/launch.sh](rla_pd/scripts/launch.sh) 中的 `/opt/hyhal` 挂载和 `HIP_VISIBLE_DEVICES`，按集群设置 `SBATCH_PARTITION`。
 
-1. 执行 `bash scripts/fetch.sh` 下载公开轨迹、校验 SHA-256 并生成合成样本。执行 `python3 -m benchmarks.plot --prompt-lengths` 可重绘输入长度分布图。模型可事先准备，或用 Python 3.11+ 执行 `python3 profile/download.py > profile/download.log`。
-2. 执行 `python3 -m benchmarks.run_scale --p 3 --context 16384 --rep 1 --dry-run` 检查测试计划。运行 `python3 -m benchmarks.evaluate_rla` 验证长度预测。
-3. 确认资源开销后执行 `bash scripts/submit_scale.sh` 测 2/4/6 RPS 和固定长输入。执行 `bash scripts/submit_stress.sh` 测 8/10 RPS。每个脚本会提交三次串行的八卡作业。两批之间没有自动依赖，请在第一批结束后启动第二批。
-4. 各作业结果写入 runs 下的作业号目录。用下列命令汇总，按每批重复序号依次传入实际作业号。
+- 镜像路径为 `../../sglang.sif`，权重目录为 `../../../models/Qwen3-8B`。可用 Python 3.11+ 执行 `python3 profile/download.py > profile/download.log` 下载并校验模型。
+- **以下提交脚本会申请集群资源。** [常规批次](rla_pd/scripts/scale.slurm)和[高压批次](rla_pd/scripts/stress.slurm)每轮均使用单节点 8 张 DCU、96 核和 340 GiB 内存，时限分别为 75 和 40 分钟。
+- `bash scripts/submit_scale.sh` 提交 2/4/6 RPS 和固定长输入。第一批完成后再用 `bash scripts/submit_stress.sh` 提交 8/10 RPS。每批三轮按 `afterany` 串行执行，前一轮失败后下一轮仍会启动。两批之间没有自动依赖。
+
+每轮结果写到 `runs/作业号/`。按轮次替换下列占位符。第一条命令重建五档报告，第二条从前三轮的逐请求日志重算 6 RPS 达标数。
 
 ```bash
-python3 -m benchmarks.stress_report runs build SCALE1 SCALE2 SCALE3 STRESS1 STRESS2 STRESS3
+python3 -B -m benchmarks.stress_report runs build SCALE1 SCALE2 SCALE3 STRESS1 STRESS2 STRESS3
+python3 -B -m benchmarks.slo_sensitivity --runs runs/SCALE1 runs/SCALE2 runs/SCALE3 --output build/slo-6rps.csv
 ```
+
+[网关对照](rla_pd/experiments/gateway/README.md#复跑与汇总)单独运行，另需 `sglang-router 0.3.2`。
+
+</details>
 
 ## 其他实验与数据来源
 
 - [单卡校准与配比预测](rla_pd/profile/README.md) · [多对一实测](rla_pd/results/fanin/fanin_summary.csv) · [单卡校准结果](rla_pd/results/profile/calibration.csv)
-- `sbatch profile/topo.slurm` 检查 56 条有向链路。用 `sbatch profile/fanin.slurm` 测试多对一竞争，完成后执行 `python3 profile/fanin_stats.py runs/JOBID`。
+- 如需另测硬件，先在 `rla_pd/` 创建 `runs/` 目录。`sbatch profile/topo.slurm` 和 `sbatch profile/fanin.slurm` 分别提交 56 条有向链路和多对一竞争测试。后者完成后运行 `python3 profile/fanin_stats.py runs/JOBID`。两项测试均无需模型权重。
 - [早期实验](rla_pd/experiments/)包含 [3P5D 基线](rla_pd/experiments/baseline/)、[负载均衡](rla_pd/experiments/load/)、[通信竞争](rla_pd/experiments/cca/)、[RLA-v1](rla_pd/experiments/v1/) 和 [RLA-v2](rla_pd/experiments/v2/)。不同阶段的数据窗口和运行条件有差异，建议在同一作业内做配对比较。
 - [Mooncake FAST25 traces](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) · [Azure LLM Inference Trace / Splitwise](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) · [Qwen3-8B](https://www.modelscope.cn/models/Qwen/Qwen3-8B) · [SGLang](https://github.com/sgl-project/sglang)
 

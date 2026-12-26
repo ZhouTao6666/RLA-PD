@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="410" viewBox="0 0 1080 410"
+     role="img" aria-labelledby="title description" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <title id="title">RLA-PD 客户端路由与 3P5D 推理流程</title>
+  <desc id="description">历史请求用于估计剩余长度。客户端为每条回放请求选出一个 Prefill 和一个 Decode 实例并发派发。Prefill 通过 Mooncake HIP IPC 传输 KV 缓存。Decode 的流式生成进度返回客户端，更新下一次选卡使用的剩余量。</desc>
+  <defs>
+    <marker id="send" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path fill="#385b80" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <marker id="update" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path fill="#007566" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <marker id="kv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path fill="#ae520b" d="M0 0 10 5 0 10Z"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="410" rx="16" fill="#f5f8fc"/>
+  <g font-size="20" font-weight="bold" fill="#203c57">
+    <text x="28" y="43">ToolAgent 轨迹</text>
+    <text x="300" y="43" fill="#006b5e">RLA-PD · 自研客户端</text>
+    <text x="738" y="43">SGLang · 单节点 8 卡</text>
+  </g>
+  <!-- The replay driver keeps the target output length separate from routing. -->
+  <g stroke="#cddae7" fill="white">
+    <rect x="26" y="68" width="210" height="114" rx="12"/>
+    <rect x="26" y="218" width="210" height="114" rx="12"/>
+  </g>
+  <g font-size="17" fill="#46617a">
+    <text x="44" y="100" font-size="19" font-weight="bold" fill="#203c57">在线回放</text>
+    <text x="44" y="132">600 条测试请求</text>
+    <text x="44" y="158">保留到达间隔比例</text>
+    <text x="44" y="250" font-size="19" font-weight="bold" fill="#203c57">离线建表</text>
+    <text x="44" y="282">12,633 条历史请求</text>
+    <text x="44" y="308">按输入长度分桶</text>
+  </g>
+  <rect x="296" y="68" width="352" height="264" rx="14" fill="#e4f5f1" stroke="#9bcec3"/>
+  <path d="M316 185H628" stroke="#aed7cf"/>
+  <g font-size="17" fill="#1d514d">
+    <text x="318" y="103" font-size="20" font-weight="bold" fill="#00695c">选择 Prefill 实例</text>
+    <text x="318" y="136">比较未完成请求的输入 token 总量</text>
+    <text x="318" y="161">选择总量最少的卡</text>
+    <text x="318" y="220" font-size="20" font-weight="bold" fill="#00695c">选择 Decode 实例 · RLA-v2</text>
+    <text x="318" y="252">先比较在途请求数</text>
+    <text x="318" y="278">并列时比较预计剩余 token 总量</text>
+    <text x="318" y="304">仍并列时轮转</text>
+  </g>
+  <g fill="#e8effa" stroke="#bdcee5">
+    <rect x="734" y="68" width="320" height="97" rx="12"/>
+    <rect x="734" y="235" width="320" height="97" rx="12"/>
+  </g>
+  <g font-size="19" font-weight="bold" fill="#274c75">
+    <text x="754" y="101">Prefill × 3</text>
+    <text x="754" y="268">Decode × 5</text>
+  </g>
+  <g fill="#3d6089">
+    <rect x="754" y="116" width="88" height="33" rx="6"/>
+    <rect x="850" y="116" width="88" height="33" rx="6"/>
+    <rect x="946" y="116" width="88" height="33" rx="6"/>
+    <rect x="754" y="283" width="50" height="33" rx="6"/>
+    <rect x="812" y="283" width="50" height="33" rx="6"/>
+    <rect x="870" y="283" width="50" height="33" rx="6"/>
+    <rect x="928" y="283" width="50" height="33" rx="6"/>
+    <rect x="986" y="283" width="48" height="33" rx="6"/>
+  </g>
+  <g font-size="17" fill="#fff" text-anchor="middle">
+    <text x="798" y="139">P0</text><text x="894" y="139">P1</text><text x="990" y="139">P2</text>
+    <text x="779" y="306">D0</text><text x="837" y="306">D1</text><text x="895" y="306">D2</text>
+    <text x="953" y="306">D3</text><text x="1010" y="306">D4</text>
+  </g>
+  <g fill="none" stroke-width="2.6" stroke-linejoin="round">
+    <path d="M236 125H292" stroke="#385b80" marker-end="url(#send)"/>
+    <path d="M236 275H292" stroke="#007566" marker-end="url(#update)"/>
+    <path d="M648 125H730" stroke="#385b80" marker-end="url(#send)"/>
+    <path d="M648 282H730" stroke="#385b80" marker-end="url(#send)"/>
+    <path d="M779 165V231" stroke="#ae520b" marker-end="url(#kv)"/>
+    <path d="M895 332V362Q895 377 880 377H487Q472 377 472 362V336" stroke="#007566" stroke-dasharray="7 5" marker-end="url(#update)"/>
+  </g>
+  <g font-size="16" fill="#385b80" text-anchor="middle">
+    <text x="691" y="113">派发</text><text x="691" y="270">派发</text>
+  </g>
+  <g font-size="17" fill="#964305">
+    <text x="806" y="194" font-weight="bold">KV Cache 传输</text>
+    <text x="806" y="218">Mooncake HIP IPC</text>
+  </g>
+  <rect x="535" y="359" width="296" height="34" rx="6" fill="#f5f8fc"/>
+  <text x="683" y="383" font-size="17" fill="#00695c" text-anchor="middle">流式返回生成进度，更新剩余量</text>
+</svg>
